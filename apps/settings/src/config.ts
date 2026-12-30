@@ -25,7 +25,7 @@ export type UsageGrouping = "together" | "capsules";
 /** What the menu bar clock shows. */
 export type ClockFormat = "full" | "day" | "time";
 /** When the bar moves on to the next of the user's phrases. */
-export type QuoteChange = "never" | "hourly" | "daily";
+export type QuoteChange = "never" | "custom" | "hourly" | "daily";
 /** How a quota's percentage is drawn. */
 export type UsageGauge = "classic" | "ring" | "border";
 export type GenieSpeed = "normal" | "fast" | "faster";
@@ -415,6 +415,7 @@ export interface Config {
   quotes?: string[];
   quotesFile?: string | null;
   quoteChange?: QuoteChange;
+  quoteIntervalMinutes?: number;
   quoteOffset?: number;
   customFileManager?: string | null;
   antigravityOfficialCliOnly?: boolean;

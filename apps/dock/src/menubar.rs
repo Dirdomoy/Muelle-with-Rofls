@@ -435,6 +435,7 @@ struct Look {
     usage: Snapshot,
     usage_enabled: bool,
     active_providers: ActiveProviders,
+    antigravity_active: usize,
     panel: Option<Island>,
     notice: Option<crate::claude::Notice>,
     usage_refreshing: bool,

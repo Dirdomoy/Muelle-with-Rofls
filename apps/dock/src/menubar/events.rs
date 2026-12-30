@@ -840,6 +840,11 @@ impl MenuBar {
                 .map_or_else(Snapshot::default, UsageMonitor::snapshot),
             usage_enabled: self.usage.is_some() && active_providers.any(),
             active_providers,
+            antigravity_active: if cfg!(test) {
+                0
+            } else {
+                crate::antigravity_hooks::active_count()
+            },
             panel: self.panel,
             notice: self.notice.clone(),
             usage_refreshing: self

@@ -38,7 +38,7 @@ pub(super) struct State {
     text: String,
     revision: u64,
     /// What the timer was set for.
-    armed: Option<QuoteChange>,
+    armed: Option<(QuoteChange, u32)>,
 }
 
 /// The phrases (or compact Next/Random controls for large lists), then file picker & settings.
@@ -135,8 +135,11 @@ impl App {
     fn arm_dock_quote(&mut self) {
         let shows = self.dock_quote.card.is_some() || self.mirrors_show(DockWidget::Quote);
         let wanted = (shows && quote::resolve_list(&self.config).len() > 1)
-            .then_some(self.config.quote_change)
-            .filter(|&change| change != QuoteChange::Never);
+            .then_some((
+                self.config.quote_change,
+                self.config.quote_interval_minutes.clamp(1, 1440),
+            ))
+            .filter(|&(change, _)| change != QuoteChange::Never);
         if self.dock_quote.armed == wanted {
             return;
         }

@@ -42,6 +42,7 @@ pub enum QuoteChange {
     /// Only when another one is chosen in its menu.
     #[default]
     Never,
+    Custom,
     Hourly,
     Daily,
 }

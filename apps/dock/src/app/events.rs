@@ -929,17 +929,22 @@ pub fn menu_bar_island_hover_tick() {
 }
 
 pub fn menu_bar_claude_changed() {
-    with_app("avisos de Claude Code", |app| match &mut app.menubar {
-        Some(bar) => {
-            if let Some(notice) = bar.claude_changed(&app.gfx)? {
-                app.sound_claude_notice(&notice);
+    with_app("avisos de Claude Code", |app| {
+        let notice = match &mut app.menubar {
+            Some(bar) => {
+                let notice = bar.claude_changed(&app.gfx)?;
+                bar.tick(&app.gfx)?;
+                notice
             }
-            Ok(())
+            None => {
+                app.show_claude_notice();
+                return Ok(());
+            }
+        };
+        if let Some(notice) = notice {
+            app.sound_claude_notice(&notice);
         }
-        None => {
-            app.show_claude_notice();
-            Ok(())
-        }
+        Ok(())
     });
 }
 

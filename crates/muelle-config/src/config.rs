@@ -243,6 +243,8 @@ pub struct Config {
     /// Optional path to an external `.md` or `.txt` file containing quotes.
     pub quotes_file: Option<String>,
     pub quote_change: QuoteChange,
+    /// Interval in minutes when `quote_change` is `Custom` (1..=1440).
+    pub quote_interval_minutes: u32,
     /// Which phrase shows: its place in the list, counted on from the hour or
     /// the day while they change by themselves (see the Dock's `quote`).
     pub quote_offset: u32,
@@ -608,6 +610,7 @@ impl Config {
             .quotes_file
             .map(|file| file.trim().to_owned())
             .filter(|file| !file.is_empty());
+        self.quote_interval_minutes = self.quote_interval_minutes.clamp(1, 1440);
         self.custom_file_manager = self
             .custom_file_manager
             .map(|path| path.trim().to_owned())
@@ -788,6 +791,7 @@ impl Default for Config {
             quotes: Vec::new(),
             quotes_file: None,
             quote_change: QuoteChange::Never,
+            quote_interval_minutes: 15,
             quote_offset: 0,
             menu_bar_island_merged: true,
             menu_bar_island_cover_tint: false,

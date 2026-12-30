@@ -181,10 +181,38 @@ function QuoteOptions({
           value={config.quoteChange ?? "never"}
           options={[
             { value: "never", label: t.quotesNever },
+            { value: "custom", label: ru ? "Каждые N мин" : "Every N min" },
             { value: "hourly", label: t.quotesHourly },
             { value: "daily", label: t.quotesDaily },
           ]}
           onChange={(quoteChange) => update({ quoteChange })}
+        />
+      </SubRow>
+      <SubRow
+        label={ru ? "Интервал (минуты)" : "Interval (minutes)"}
+        hint={ru ? "От 1 до 1440 минут" : "From 1 to 1440 minutes"}
+        open={
+          on &&
+          (quotes.length > 1 || Boolean(quotesFile)) &&
+          config.quoteChange === "custom"
+        }
+      >
+        <input
+          type="number"
+          className="text-input"
+          min={1}
+          max={1440}
+          style={{ width: "88px" }}
+          aria-label={ru ? "Интервал (минуты)" : "Interval (minutes)"}
+          value={config.quoteIntervalMinutes ?? 15}
+          onChange={(event) => {
+            const parsed = Number.parseInt(event.target.value, 10);
+            if (!Number.isNaN(parsed)) {
+              update({
+                quoteIntervalMinutes: Math.max(1, Math.min(1440, parsed)),
+              });
+            }
+          }}
         />
       </SubRow>
     </div>

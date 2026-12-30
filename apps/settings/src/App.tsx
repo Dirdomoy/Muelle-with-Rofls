@@ -1318,6 +1318,50 @@ export function App() {
                   ]}
                   onChange={(explorerIcon) => update({ explorerIcon })}
                 />
+                <SubRow
+                  label={
+                    t.quotes === "Фразы"
+                      ? "Свой файловый менеджер"
+                      : "Custom file manager"
+                  }
+                  hint={
+                    config.customFileManager ??
+                    (t.quotes === "Фразы"
+                      ? "По умолчанию Проводник Windows. Если указанный .exe не найден, откроется Проводник."
+                      : "Defaults to Windows Explorer. Falls back safely if the executable is missing.")
+                  }
+                  open={true}
+                >
+                  <div className="push-group">
+                    {config.customFileManager ? (
+                      <button
+                        type="button"
+                        className="push"
+                        onClick={() => update({ customFileManager: null })}
+                      >
+                        {t.quotes === "Фразы" ? "Сбросить" : "Reset"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="push"
+                      onClick={() =>
+                        pickClockTarget(
+                          config.customFileManager ?? null,
+                          t.clockTargetApps,
+                          t.clockTargetAllFiles,
+                        )
+                          .then(
+                            (target) =>
+                              target && update({ customFileManager: target }),
+                          )
+                          .catch((error) => setFailed(String(error)))
+                      }
+                    >
+                      {t.quotes === "Фразы" ? "Выбрать…" : "Choose…"}
+                    </button>
+                  </div>
+                </SubRow>
                 <VisualChoices<StartIcon>
                   label={t.startIcon}
                   value={config.startIcon ?? "logo"}

@@ -937,6 +937,15 @@ fn custom_file_manager_and_antigravity_cli_only_round_trip() -> Result<(), serde
         Some(r"C:\FPilot\FPilot.exe")
     );
     assert!(cfg.antigravity_official_cli_only);
+
+    let custom_min: Config = serde_json::from_str(
+        r#"{"quoteChange":"custom","quoteIntervalMinutes":0}"#,
+    )?;
+    assert_eq!(custom_min.sanitized().quote_interval_minutes, 1);
+    let custom_max: Config = serde_json::from_str(
+        r#"{"quoteChange":"custom","quoteIntervalMinutes":5000}"#,
+    )?;
+    assert_eq!(custom_max.sanitized().quote_interval_minutes, 1440);
     Ok(())
 }
 

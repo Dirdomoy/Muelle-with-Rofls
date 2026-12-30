@@ -39,7 +39,7 @@ const CHEVRON_GLYPHS: [char; 4] = [
     '\u{E70D}', // ChevronDown
 ];
 
-const UIA_TIMEOUT_MS: u32 = 400;
+const UIA_TIMEOUT_MS: u32 = 800;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FocusCheck {
@@ -57,7 +57,7 @@ fn is_chevron_glyph(text: &str) -> bool {
 }
 
 fn classify_focus(automation_id: &str, class_name: &str) -> FocusCheck {
-    if automation_id == "SystemTrayIcon" && class_name != "SystemTray.ShowDesktopButton" {
+    if automation_id == "SystemTrayIcon" && class_name == "SystemTray.NormalButton" {
         return FocusCheck::TrayFocused;
     }
     if automation_id == "1502" && class_name == "Button" {
@@ -65,7 +65,12 @@ fn classify_focus(automation_id: &str, class_name: &str) -> FocusCheck {
     }
     if matches!(
         automation_id,
-        "StartButton" | "SearchButton" | "SearchGleamButton" | "TaskViewButton" | "WidgetsButton"
+        "StartButton"
+            | "SearchButton"
+            | "SearchGleamButton"
+            | "TaskViewButton"
+            | "WidgetsButton"
+            | "SystemTrayIcon"
     ) || automation_id.starts_with("Appid:")
         || class_name.starts_with("Taskbar.TaskListButton")
         || matches!(class_name, "Start" | "ToggleButton")
@@ -147,7 +152,14 @@ impl UiaSession {
                 .CurrentClassName()
                 .map(|s| s.to_string())
                 .unwrap_or_default();
-            classify_focus(&auto_id, &class_name)
+            let check = classify_focus(&auto_id, &class_name);
+            if check == FocusCheck::TrayFocused
+                && auto_id == "SystemTrayIcon"
+                && !self.element_has_chevron_glyph(&focused)
+            {
+                return FocusCheck::UnsafeTaskbarControl;
+            }
+            check
         }
     }
 
@@ -238,7 +250,7 @@ impl UiaSession {
                 return false;
             }
 
-            for index in 0..count.min(32) {
+            for index in 0..count.min(64) {
                 let Ok(element) = nodes.GetElement(index) else {
                     continue;
                 };
@@ -263,6 +275,31 @@ impl UiaSession {
             }
         }
         false
+    }
+
+    fn element_has_chevron_glyph(&self, button: &IUIAutomationElement) -> bool {
+        // SAFETY: Read-only UIA query matching `InnerTextBlock` in the raw tree.
+        unsafe {
+            let Ok(text_cond) = self
+                .automation
+                .CreatePropertyCondition(UIA_AutomationIdPropertyId, &"InnerTextBlock".into())
+            else {
+                return false;
+            };
+            let Ok(text_cache) = self.automation.CreateCacheRequest() else {
+                return false;
+            };
+            if text_cache.AddProperty(UIA_NamePropertyId).is_err() {
+                return false;
+            }
+            let Ok(raw) = self.automation.RawViewCondition() else {
+                return false;
+            };
+            if text_cache.SetTreeFilter(&raw).is_err() {
+                return false;
+            }
+            self.has_chevron_glyph(button, &text_cond, &text_cache)
+        }
     }
 
     fn has_chevron_glyph(
@@ -370,7 +407,11 @@ mod tests {
         );
         assert_eq!(
             classify_focus("SystemTrayIcon", "SystemTray.ShowDesktopButton"),
-            FocusCheck::Unknown
+            FocusCheck::UnsafeTaskbarControl
+        );
+        assert_eq!(
+            classify_focus("SystemTrayIcon", "SystemTray.NotifyIconView"),
+            FocusCheck::UnsafeTaskbarControl
         );
     }
 }

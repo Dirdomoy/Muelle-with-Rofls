@@ -12,11 +12,23 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::menubar::days_from_civil;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quotes {
     pub list: Arc<Vec<String>>,
     change: QuoteChange,
+    interval_minutes: u32,
     offset: u32,
+}
+
+impl Default for Quotes {
+    fn default() -> Self {
+        Self {
+            list: Arc::default(),
+            change: QuoteChange::Never,
+            interval_minutes: 15,
+            offset: 0,
+        }
+    }
 }
 
 struct CachedFile {
@@ -68,6 +80,7 @@ impl Quotes {
         Self {
             list: resolve_list(config),
             change: config.quote_change,
+            interval_minutes: config.quote_interval_minutes.clamp(1, 1440),
             offset: config.quote_offset,
         }
     }
@@ -83,7 +96,11 @@ impl Quotes {
 
     /// The place in the list of the phrase that shows now.
     pub fn current(&self) -> usize {
-        place(self.list.len(), self.offset, period(self.change))
+        place(
+            self.list.len(),
+            self.offset,
+            period(self.change, self.interval_minutes),
+        )
     }
 
     pub fn text(&self) -> Option<&str> {
@@ -92,7 +109,11 @@ impl Quotes {
 
     /// The offset that makes the phrase at `index` show now.
     pub fn offset_for(&self, index: usize) -> u32 {
-        offset_at(self.list.len(), index, period(self.change))
+        offset_at(
+            self.list.len(),
+            index,
+            period(self.change, self.interval_minutes),
+        )
     }
 
     /// The offset that advances to the next phrase in the list.
@@ -124,7 +145,14 @@ impl Quotes {
 /// The active phrase text for the Dock's card.
 pub fn showing(config: &Config) -> Option<String> {
     let list = resolve_list(config);
-    let current = place(list.len(), config.quote_offset, period(config.quote_change));
+    let current = place(
+        list.len(),
+        config.quote_offset,
+        period(
+            config.quote_change,
+            config.quote_interval_minutes.clamp(1, 1440),
+        ),
+    );
     list.get(current).cloned()
 }
 
@@ -142,6 +170,13 @@ pub fn time_left(config: &Config) -> Option<u32> {
     // A little past the change, so the clock already reads the new hour.
     match config.quote_change {
         QuoteChange::Never => None,
+        QuoteChange::Custom => {
+            let interval = config.quote_interval_minutes.clamp(1, 1440);
+            let minute_of_day = u32::from(now.wHour) * 60 + u32::from(now.wMinute);
+            let rem_mins = interval - (minute_of_day % interval);
+            let sub_min_ms = u32::from(now.wSecond) * 1000 + u32::from(now.wMilliseconds);
+            Some(rem_mins * 60_000 - sub_min_ms + 50)
+        }
         QuoteChange::Hourly => Some(hour + 50),
         QuoteChange::Daily => Some(hour + (23 - u32::from(now.wHour)) * 3_600_000 + 50),
     }
@@ -156,8 +191,8 @@ fn offset_at(count: usize, index: usize, period: usize) -> u32 {
     ((index % count + count - period % count) % count) as u32
 }
 
-/// The hours or days gone by, in local time.
-fn period(change: QuoteChange) -> usize {
+/// The intervals, hours, or days gone by, in local time.
+fn period(change: QuoteChange, interval_minutes: u32) -> usize {
     if change == QuoteChange::Never {
         return 0;
     }
@@ -170,6 +205,11 @@ fn period(change: QuoteChange) -> usize {
     );
     let days = usize::try_from(days).unwrap_or_default();
     match change {
+        QuoteChange::Custom => {
+            let total_minutes =
+                days * 24 * 60 + usize::from(now.wHour) * 60 + usize::from(now.wMinute);
+            total_minutes / interval_minutes.clamp(1, 1440) as usize
+        }
         QuoteChange::Hourly => days * 24 + usize::from(now.wHour),
         _ => days,
     }
@@ -245,5 +285,10 @@ mod tests {
         let mut alone = config(QuoteChange::Hourly, 0);
         alone.quotes.truncate(1);
         assert_eq!(time_left(&alone), None);
+
+        let mut custom = config(QuoteChange::Custom, 0);
+        custom.quote_interval_minutes = 7;
+        let wait = time_left(&custom);
+        assert!(wait.is_some_and(|ms| ms > 0 && ms <= 7 * 60_000 + 50));
     }
 }
