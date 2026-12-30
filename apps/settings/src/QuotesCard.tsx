@@ -1,12 +1,18 @@
-import { useState } from "react";
-import type { Config, QuoteChange } from "./config";
+import { useEffect, useState } from "react";
+import {
+  countQuotesFile,
+  pickQuotesFile,
+  type Config,
+  type QuoteChange,
+} from "./config";
 import { Card, Row, Segmented, SubRow, Toggle } from "./controls";
 import type { Texts } from "./i18n";
 import { DockCardIcon } from "./visuals";
 
 /** The dock keeps as many phrases, and as much of each (`MAX_QUOTES`). */
-const MAX_QUOTES = 6;
-const MAX_QUOTE_CHARS = 80;
+const MAX_QUOTES = 10_000;
+const MAX_QUOTE_CHARS = 500;
+const FIELD_ROWS = 6;
 
 /** The phrases written one per line, as the dock keeps them. */
 export function quotesFrom(text: string): string[] {
@@ -29,7 +35,7 @@ const turnOn = (
   config: Config,
   patch: Partial<Config>,
 ): Partial<Config> =>
-  config.quotes?.length
+  config.quotesFile || config.quotes?.length
     ? patch
     : { ...patch, quotes: quotesFrom(t.quotesSample) };
 
@@ -92,8 +98,71 @@ function QuoteOptions({
   on,
 }: QuotesProps & { on: boolean }) {
   const quotes = config.quotes ?? [];
+  const quotesFile = config.quotesFile ?? null;
+  const [fileCount, setFileCount] = useState<number | null>(null);
+  const ru = t.quotes === "Фразы";
+
+  useEffect(() => {
+    if (!quotesFile) {
+      setFileCount(null);
+      return;
+    }
+    let cancelled = false;
+    countQuotesFile(quotesFile)
+      .then((count) => {
+        if (!cancelled) setFileCount(count);
+      })
+      .catch(() => {
+        if (!cancelled) setFileCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quotesFile]);
+
+  const chooseFile = () => {
+    const filterLabel = ru
+      ? "Файлы цитат (*.md, *.txt)"
+      : "Quotes files (*.md, *.txt)";
+    pickQuotesFile(quotesFile, filterLabel, t.clockTargetAllFiles)
+      .then((picked) => {
+        if (picked) {
+          update({ quotesFile: picked, quoteOffset: 0 });
+        }
+      })
+      .catch(() => {});
+  };
+
+  const fileHint = quotesFile
+    ? fileCount !== null
+      ? `${quotesFile} (${fileCount})`
+      : quotesFile
+    : ru
+      ? "Можно выбрать .md или .txt файл (нумерация и заголовки убираются автоматически)."
+      : "Pick a .md or .txt file (numbering and headings are stripped automatically).";
+
   return (
     <div id="quotes-settings">
+      <SubRow
+        label={ru ? "Файл с цитатами (.md / .txt)" : "Quotes file (.md / .txt)"}
+        hint={fileHint}
+        open={on}
+      >
+        <div className="push-group">
+          {quotesFile ? (
+            <button
+              type="button"
+              className="push"
+              onClick={() => update({ quotesFile: null, quoteOffset: 0 })}
+            >
+              {t.menuBarMusicFolderReset}
+            </button>
+          ) : null}
+          <button type="button" className="push" onClick={chooseFile}>
+            {t.menuBarMusicFolderChoose}
+          </button>
+        </div>
+      </SubRow>
       <SubRow label={t.quotesList} hint={t.quotesListHint} stacked open={on}>
         {on ? (
           <QuotesField
@@ -103,7 +172,10 @@ function QuoteOptions({
           />
         ) : null}
       </SubRow>
-      <SubRow label={t.quotesChange} open={on && quotes.length > 1}>
+      <SubRow
+        label={t.quotesChange}
+        open={on && (quotes.length > 1 || Boolean(quotesFile))}
+      >
         <Segmented<QuoteChange>
           label={t.quotesChange}
           value={config.quoteChange ?? "never"}
@@ -133,7 +205,7 @@ function QuotesField({
   return (
     <textarea
       className="text-input quotes-field"
-      rows={MAX_QUOTES}
+      rows={FIELD_ROWS}
       dir="auto"
       aria-label={label}
       value={draft}

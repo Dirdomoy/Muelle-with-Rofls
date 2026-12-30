@@ -413,7 +413,9 @@ export interface Config {
   menuBarQuote?: boolean;
   /** The phrases, for the bar and the Dock's card. */
   quotes?: string[];
+  quotesFile?: string | null;
   quoteChange?: QuoteChange;
+  quoteOffset?: number;
   /** The two AI spacings below apply; off, the bar keeps its own. */
   menuBarUsageManualSpacing?: boolean;
   /** Pixels between one AI and the next. */
@@ -523,6 +525,13 @@ export const pickClockTarget = (
   apps: string,
   all: string,
 ) => invoke<string | null>("pick_clock_target", { current, apps, all });
+export const pickQuotesFile = (
+  current: string | null,
+  label: string,
+  all: string,
+) => invoke<string | null>("pick_quotes_file", { current, label, all });
+export const countQuotesFile = (path: string) =>
+  invoke<number>("count_quotes_file", { path });
 /** The kept copy of the picture chosen; null if the user cancels. */
 export const pickMenuIcon = (current: string | null, images: string) =>
   invoke<string | null>("pick_menu_icon", { current, images });

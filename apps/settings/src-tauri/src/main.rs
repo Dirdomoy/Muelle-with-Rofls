@@ -173,6 +173,31 @@ async fn pick_clock_target(
 }
 
 #[tauri::command]
+async fn pick_quotes_file(
+    window: tauri::WebviewWindow,
+    current: Option<String>,
+    label: String,
+    all: String,
+) -> Result<Option<String>, String> {
+    let owner = window
+        .hwnd()
+        .map(|hwnd| hwnd.0 as isize)
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        muelle_shell::folder::pick_text_file(owner, current.as_deref(), &label, &all)
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn count_quotes_file(path: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || muelle_config::load_quotes_file(&path).len())
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn get_autostart() -> Result<bool, String> {
     let dock = dock_exe().map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -547,6 +572,8 @@ fn main() {
             open_animation_settings,
             pick_folder,
             pick_clock_target,
+            pick_quotes_file,
+            count_quotes_file,
             pick_menu_icon,
             menu_icon_preview,
             desktop_date::desktop_date_preview,

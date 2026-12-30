@@ -426,7 +426,7 @@
   "quotesShow": "Show a phrase in the bar",
   "quotesShowHint": "Shows a phrase beside the status icons. Click to cycle.",
   "quotesList": "Your phrases",
-  "quotesListHint": "One per line, up to 6. The menu bar and the Dock share them.",
+  "quotesListHint": "One per line. The menu bar and the Dock share them.",
   "quotesChange": "Move on to the next",
   "quotesNever": "Never",
   "quotesHourly": "Every hour",
