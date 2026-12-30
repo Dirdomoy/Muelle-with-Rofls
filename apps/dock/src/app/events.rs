@@ -110,6 +110,7 @@ pub(super) unsafe extern "system" fn on_win_event(
             with_app("barra de Windows visible", App::repair_taskbar);
         }
         launcher::follow_panel(hwnd);
+        launcher::handle_hidden_icons_tooltip(hwnd);
         launcher::hidden_icons_lost_focus();
         if tracker::is_task_switcher(hwnd) {
             with_app("Alt+Tab", App::task_switcher_opened);

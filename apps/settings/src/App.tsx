@@ -2656,6 +2656,31 @@ export function App() {
                     }
                   />
                 </SubRow>
+                <SubRow
+                  label={
+                    t.quotes === "Фразы"
+                      ? "Antigravity: только официальный agy CLI"
+                      : "Antigravity: official agy CLI only"
+                  }
+                  hint={
+                    t.quotes === "Фразы"
+                      ? "Отключает обращение к локальному демону; квоты читаются только через agy usage --json."
+                      : "Disables local daemon fallback; queries quotas only via agy usage --json."
+                  }
+                  open={usageAvailable}
+                >
+                  <Toggle
+                    label={
+                      t.quotes === "Фразы"
+                        ? "Antigravity: только официальный agy CLI"
+                        : "Antigravity: official agy CLI only"
+                    }
+                    checked={config.antigravityOfficialCliOnly ?? false}
+                    onChange={(antigravityOfficialCliOnly) =>
+                      update({ antigravityOfficialCliOnly })
+                    }
+                  />
+                </SubRow>
                 <SubRow label={t.menuBarUsagePosition} open={usageSeparate}>
                   <Segmented<IslandPosition>
                     label={t.menuBarUsagePosition}

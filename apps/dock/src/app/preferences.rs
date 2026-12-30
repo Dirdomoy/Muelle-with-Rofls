@@ -295,6 +295,9 @@ impl App {
             || config.dock_position_by_display != self.config.dock_position_by_display
             || config.dock_monitor != self.config.dock_monitor
             || config.dock_all_displays != self.config.dock_all_displays;
+        let usage_force_refresh = (!self.config.ai_usage && config.ai_usage)
+            || (!self.config.dock_usage && config.dock_usage)
+            || self.config.antigravity_official_cli_only != config.antigravity_official_cli_only;
         apply_explorer_pin(&mut self.roster, config.pin_explorer);
         self.slide.omega = config.dock_auto_hide_speed.omega();
         // Turned always visible (or the mascot turned on with it): hello.
@@ -321,6 +324,12 @@ impl App {
             self.sync()?;
         }
         self.apply_menu_bar_setting();
+        if usage_force_refresh
+            && let Some(monitor) = self.dock_usage.monitor.clone()
+        {
+            monitor.reset_cooldown();
+            monitor.refresh(true);
+        }
         if date_changed {
             self.desktop_date_changed();
         }

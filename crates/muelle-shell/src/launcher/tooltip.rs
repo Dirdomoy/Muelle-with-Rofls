@@ -68,11 +68,17 @@ fn tooltip_action(tooltip: RECT, flyout: RECT, screen: RECT, gap: i32) -> Toolti
     }
 }
 
+fn is_app_tray_popup_class(class: &str) -> bool {
+    matches!(class, "ProcessHackerMiniInfo" | "SystemInformerMiniInfo")
+}
+
 /// Whether `class` is a window class Explorer uses for the flyout's hover
 /// tooltip: the XAML popup on Windows 11, the classic tooltip control on
-/// Windows 10 (whose overflow flyout Muelle already recognises).
+/// Windows 10 (whose overflow flyout Muelle already recognises), or a
+/// third-party tray mini-info popup anchored to the taskbar.
 fn is_tooltip_class(class: &str) -> bool {
     matches!(class, "Xaml_WindowedPopupClass" | "tooltips_class32")
+        || is_app_tray_popup_class(class)
 }
 
 /// Whether a tooltip-class popup is Explorer's hover tooltip rather than an
@@ -191,33 +197,36 @@ fn handle_hidden_icons_tooltip_inner(window: HWND, stage: usize) {
             return;
         }
     };
-    // SAFETY: Read-only window style and foreground queries.
-    let exstyle = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
-    let transparent = exstyle & WS_EX_TRANSPARENT.0 as isize != 0;
-    let noactivate = exstyle & WS_EX_NOACTIVATE.0 as isize != 0;
-    let is_foreground = unsafe { GetForegroundWindow() } == window;
-    if !is_tooltip_popup(
-        class == "tooltips_class32",
-        transparent,
-        noactivate,
-        is_foreground,
-    ) {
-        // A context menu stays untouched for good; but a tooltip announced
-        // before its styles settled, or momentarily in the foreground,
-        // deserves the next stage. The re-check re-reads the styles, and a
-        // menu that still looks like a menu is still left alone.
-        schedule_tooltip_recheck(window, stage);
-        return;
-    }
-    let process = |window: HWND| {
-        let mut pid = 0;
-        // SAFETY: Read-only lookup; a gone window leaves `pid` at 0.
-        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        pid
-    };
-    let pid = process(window);
-    if pid == 0 || pid != process(flyout) {
-        return;
+    let app_popup = is_app_tray_popup_class(&class);
+    if !app_popup {
+        // SAFETY: Read-only window style and foreground queries.
+        let exstyle = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+        let transparent = exstyle & WS_EX_TRANSPARENT.0 as isize != 0;
+        let noactivate = exstyle & WS_EX_NOACTIVATE.0 as isize != 0;
+        let is_foreground = unsafe { GetForegroundWindow() } == window;
+        if !is_tooltip_popup(
+            class == "tooltips_class32",
+            transparent,
+            noactivate,
+            is_foreground,
+        ) {
+            // A context menu stays untouched for good; but a tooltip announced
+            // before its styles settled, or momentarily in the foreground,
+            // deserves the next stage. The re-check re-reads the styles, and a
+            // menu that still looks like a menu is still left alone.
+            schedule_tooltip_recheck(window, stage);
+            return;
+        }
+        let process = |window: HWND| {
+            let mut pid = 0;
+            // SAFETY: Read-only lookup; a gone window leaves `pid` at 0.
+            unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+            pid
+        };
+        let pid = process(window);
+        if pid == 0 || pid != process(flyout) {
+            return;
+        }
     }
     if OPENING_HIDDEN_ICONS.load(Ordering::Relaxed) {
         // SAFETY: Asynchronous, so Explorer being busy never blocks the dock.
@@ -329,10 +338,41 @@ mod tests {
     fn tooltip_classes_cover_windows_10_and_11() {
         assert!(is_tooltip_class("Xaml_WindowedPopupClass"));
         assert!(is_tooltip_class("tooltips_class32"));
+        assert!(is_tooltip_class("ProcessHackerMiniInfo"));
+        assert!(is_tooltip_class("SystemInformerMiniInfo"));
         // Context menus and the flyout itself are not tooltips.
         assert!(!is_tooltip_class("#32768"));
         assert!(!is_tooltip_class("TopLevelWindowForOverflowXamlIsland"));
         assert!(!is_tooltip_class("NotifyIconOverflowWindow"));
+    }
+
+    #[test]
+    fn third_party_mini_info_popup_overlapping_flyout_moves_below_it() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        let flyout = RECT {
+            left: 1946,
+            top: 16,
+            right: 2180,
+            bottom: 210,
+        };
+        let popup = RECT {
+            left: 1886,
+            top: 28,
+            right: 2201,
+            bottom: 228,
+        };
+        assert_eq!(
+            tooltip_action(popup, flyout, screen, 6),
+            TooltipAction::Move {
+                left: 1886,
+                top: 216,
+            }
+        );
     }
 
     #[test]

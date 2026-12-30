@@ -36,8 +36,8 @@ pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// lower cadence so background refreshes stay conservative while manual
 /// refreshes still run immediately.
 pub(super) const ANTIGRAVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
-/// Shorter retry cadence when Antigravity's last query failed (e.g. right after wake).
-pub(super) const ANTIGRAVITY_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+/// Shorter retry cadence when Antigravity's last query failed (e.g. right after wake or restart).
+pub(super) const ANTIGRAVITY_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a scan of the running clients stands. The menu bar refreshes on
 /// most window events (several times per minimize), and a scan walks every
 /// process: 8-23 ms each, which held the Dock's genie (issue #120).
@@ -159,6 +159,8 @@ pub struct Monitor {
     pub(super) last_started: Cell<Option<Instant>>,
     pub(super) last_antigravity_started: Cell<Option<Instant>>,
     pub(super) last_active: Cell<ActiveClients>,
+    pub(super) last_gemini_antigravity: Cell<Option<bool>>,
+    pub(super) pending_force: AtomicBool,
     /// The last scan of the running clients, and when it was made.
     pub(super) clients: Arc<Mutex<(ActiveClients, Option<Instant>)>>,
     pub(super) scanning: Arc<AtomicBool>,
@@ -168,15 +170,18 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn new(hwnd: isize, changed_message: u32) -> Self {
+        let initial = cache_path().map_or_else(Snapshot::default, |path| load_cache(&path));
+        let initial_antigravity =
+            (!initial.get(Provider::Gemini).windows.is_empty()).then_some(initial.get(Provider::Gemini).antigravity);
         Self {
-            current: Arc::new(Mutex::new(
-                cache_path().map_or_else(Snapshot::default, |path| load_cache(&path)),
-            )),
+            current: Arc::new(Mutex::new(initial)),
             running: Arc::new(AtomicBool::new(false)),
             alive: Arc::new(AtomicBool::new(true)),
             last_started: Cell::new(None),
             last_antigravity_started: Cell::new(None),
             last_active: Cell::new(ActiveClients::default()),
+            last_gemini_antigravity: Cell::new(initial_antigravity),
+            pending_force: AtomicBool::new(false),
             clients: Arc::new(Mutex::new((ActiveClients::default(), None))),
             scanning: Arc::new(AtomicBool::new(false)),
             hwnd,
@@ -277,15 +282,22 @@ impl Monitor {
                 *claude = ProviderUsage::default();
             }
         }
-        if active.providers.has(Provider::Gemini)
-            && (!last.providers.has(Provider::Gemini) || active.antigravity != last.antigravity)
-        {
-            // A stale quota from Gemini CLI cannot stand in for Antigravity
-            // (or vice versa) while the newly active client is unavailable.
-            self.current
+        if active.providers.has(Provider::Gemini) {
+            let switched = self
+                .last_gemini_antigravity
+                .replace(Some(active.antigravity))
+                .is_some_and(|previous| previous != active.antigravity);
+            let mut stored = self
+                .current
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .providers[Provider::Gemini as usize] = ProviderUsage::default();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let gemini = &mut stored.providers[Provider::Gemini as usize];
+            if switched || (!gemini.windows.is_empty() && gemini.antigravity != active.antigravity)
+            {
+                // A stale quota from Gemini CLI cannot stand in for Antigravity
+                // (or vice versa) while the newly active client is unavailable.
+                *gemini = ProviderUsage::default();
+            }
         }
     }
 
@@ -299,15 +311,22 @@ impl Monitor {
     }
 
     pub fn refresh(&self, force: bool) {
+        if force {
+            self.pending_force.store(true, Ordering::Release);
+        }
         if self.running.swap(true, Ordering::AcqRel) {
             return;
         }
         let active = self.active();
         if !active.providers.any() {
+            if !self.scanning.load(Ordering::Acquire) {
+                self.pending_force.store(false, Ordering::Release);
+            }
             self.running.store(false, Ordering::Release);
             self.mark_inactive();
             return;
         }
+        let force = force || self.pending_force.swap(false, Ordering::AcqRel);
         let antigravity_retry = {
             let stored = self
                 .current
@@ -744,5 +763,36 @@ mod tests {
         assert!(!previous.antigravity);
         assert!(previous.state == State::Unavailable);
         assert!(previous.windows.is_empty());
+    }
+
+    #[test]
+    fn antigravity_restart_preserves_cached_quota_across_mark_inactive() {
+        let monitor = Monitor::new(0, 0);
+        let mut agy = ActiveClients::default();
+        agy.providers.0[Provider::Gemini as usize] = true;
+        agy.antigravity = true;
+
+        monitor.record_active(agy);
+        let mut measured = reading(60);
+        measured.antigravity = true;
+        monitor
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .providers[Provider::Gemini as usize] = measured;
+
+        // Antigravity closes and later restarts: its cached quota remains visible
+        // until the fresh daemon reading arrives, while switching to Gemini CLI clears it.
+        monitor.mark_inactive();
+        monitor.record_active(agy);
+        assert_eq!(
+            monitor.snapshot().get(Provider::Gemini).compact_text(),
+            "42%"
+        );
+
+        let mut gemini_cli = ActiveClients::default();
+        gemini_cli.providers.0[Provider::Gemini as usize] = true;
+        monitor.record_active(gemini_cli);
+        assert!(monitor.snapshot().get(Provider::Gemini).windows.is_empty());
     }
 }

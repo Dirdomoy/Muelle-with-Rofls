@@ -184,6 +184,22 @@ fn fetch_antigravity_cli(executable: &Path) -> Option<ProviderUsage> {
 }
 
 fn fetch_antigravity_daemon() -> Option<ProviderUsage> {
+    if let Some(usage) = fetch_antigravity_daemon_once() {
+        return Some(usage);
+    }
+    if cfg!(test) {
+        return None;
+    }
+    for delay in [Duration::from_millis(1500), Duration::from_millis(2500)] {
+        std::thread::sleep(delay);
+        if let Some(usage) = fetch_antigravity_daemon_once() {
+            return Some(usage);
+        }
+    }
+    None
+}
+
+fn fetch_antigravity_daemon_once() -> Option<ProviderUsage> {
     let daemon = home()?.join(".gemini/antigravity/daemon");
     let mut files = fs::read_dir(daemon)
         .ok()?
