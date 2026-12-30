@@ -1083,6 +1083,7 @@ pub struct MenuBar {
     /// it lives outside `widgets` and changing it redraws nothing.
     clock_target: Option<String>,
     quotes: crate::quote::Quotes,
+    quote_marquee_epoch: Option<(String, Instant)>,
     /// The time left to concentrate, in the phrase's place.
     focus: Option<String>,
     /// Shared with the Dock's card; `App` owns it and is told of its changes.

@@ -2,6 +2,7 @@
 //! and a button that opens the window it runs in.
 
 use anyhow::Result;
+use std::borrow::Cow;
 use windows::{
     UI::Composition::VisualCollection,
     Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer},
@@ -229,11 +230,7 @@ pub(crate) fn draw_notice_content(
         left += side + px(8.0);
     }
     let title = gfx.text_brush_sized(
-        match notice.kind {
-            Kind::Permission => text.claude_permission,
-            Kind::Question => text.claude_question,
-            Kind::Done => text.claude_done,
-        },
+        &notice_title(notice.source, notice.kind, text),
         scale,
         13.0,
         true,
@@ -301,4 +298,53 @@ pub(crate) fn draw_notice_content(
         IslandAction::Notice(NoticeButton::Open),
     ));
     Ok(())
+}
+
+fn notice_title(
+    source: claude::Source,
+    kind: Kind,
+    text: &strings::Strings,
+) -> Cow<'static, str> {
+    let raw = match kind {
+        Kind::Permission => text.claude_permission,
+        Kind::Question => text.claude_question,
+        Kind::Done => text.claude_done,
+    };
+    match source {
+        claude::Source::Claude => Cow::Borrowed(raw),
+        claude::Source::Antigravity => Cow::Owned(raw.replace("Claude", "Antigravity")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muelle_config::Language;
+
+    #[test]
+    fn antigravity_notice_replaces_claude_in_title() {
+        let prev = strings::language();
+        strings::set_language(Language::Ru);
+        let ru = strings::text();
+        assert_eq!(
+            notice_title(claude::Source::Antigravity, Kind::Done, ru).as_ref(),
+            "Antigravity закончил"
+        );
+        assert_eq!(
+            notice_title(claude::Source::Claude, Kind::Done, ru).as_ref(),
+            "Claude закончил"
+        );
+
+        strings::set_language(Language::En);
+        let en = strings::text();
+        assert_eq!(
+            notice_title(claude::Source::Antigravity, Kind::Done, en).as_ref(),
+            "Antigravity finished"
+        );
+        assert_eq!(
+            notice_title(claude::Source::Claude, Kind::Done, en).as_ref(),
+            "Claude finished"
+        );
+        strings::set_language(prev);
+    }
 }

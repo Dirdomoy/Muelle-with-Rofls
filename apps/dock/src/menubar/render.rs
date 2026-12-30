@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use windows::{
     Foundation::TimeSpan,
     UI::Composition::{
-        CompositionSpriteShape, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
-        VisualCollection,
+        AnimationIterationBehavior, CompositionSpriteShape, CompositionSurfaceBrush,
+        ContainerVisual, SpriteVisual, VisualCollection,
     },
     Win32::Foundation::RECT,
     core::{Interface, h},
@@ -44,10 +44,80 @@ use super::{
     window::{HitZones, set_hit_zones},
 };
 
-/// The widest a phrase of the user gets, and the least room worth showing it
-/// in, in DIPs.
-const QUOTE_WIDTH: f32 = 420.0;
+/// Upper surface width for measuring a full single-line quote before
+/// clipping/scrolling inside the free menu-bar gap.
+const QUOTE_MAX_SURFACE_WIDTH: f32 = 4096.0;
 const QUOTE_LEAST: f32 = 90.0;
+/// Comfortable reading speed for the quote marquee, in logical pixels/sec.
+const QUOTE_MARQUEE_SPEED: f32 = 36.0;
+const QUOTE_MARQUEE_PAUSE_START_S: f32 = 2.5;
+const QUOTE_MARQUEE_PAUSE_END_S: f32 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MarqueeTiming {
+    pause_start_s: f32,
+    scroll_s: f32,
+    pause_end_s: f32,
+    return_s: f32,
+}
+
+impl MarqueeTiming {
+    fn total_s(self) -> f32 {
+        self.pause_start_s + self.scroll_s + self.pause_end_s + self.return_s
+    }
+}
+
+fn marquee_timing(travel: f32, scale: f32) -> MarqueeTiming {
+    let scroll_s = (travel / (QUOTE_MARQUEE_SPEED * scale.max(0.5))).max(1.0);
+    let return_s = (scroll_s * 0.45).clamp(0.6, 2.5);
+    MarqueeTiming {
+        pause_start_s: QUOTE_MARQUEE_PAUSE_START_S,
+        scroll_s,
+        pause_end_s: QUOTE_MARQUEE_PAUSE_END_S,
+        return_s,
+    }
+}
+
+fn marquee_offset_at(travel: f32, timing: MarqueeTiming, u: f32) -> f32 {
+    let total = timing.total_s();
+    let u = u.rem_euclid(1.0);
+    let u1 = timing.pause_start_s / total;
+    let u2 = (timing.pause_start_s + timing.scroll_s) / total;
+    let u3 = (timing.pause_start_s + timing.scroll_s + timing.pause_end_s) / total;
+    if u <= u1 {
+        0.0
+    } else if u <= u2 {
+        let t = (u - u1) / (u2 - u1).max(1e-6);
+        -travel * t
+    } else if u <= u3 {
+        -travel
+    } else {
+        let t = (u - u3) / (1.0 - u3).max(1e-6);
+        -travel * (1.0 - t)
+    }
+}
+
+fn marquee_keyframes_at_phase(travel: f32, timing: MarqueeTiming, phase: f32) -> Vec<(f32, f32)> {
+    let total = timing.total_s();
+    let phase = phase.rem_euclid(1.0);
+    let start_x = marquee_offset_at(travel, timing, phase);
+    let u1 = timing.pause_start_s / total;
+    let u2 = (timing.pause_start_s + timing.scroll_s) / total;
+    let u3 = (timing.pause_start_s + timing.scroll_s + timing.pause_end_s) / total;
+    let mut inner: Vec<(f32, f32)> = [0.0, u1, u2, u3]
+        .into_iter()
+        .filter_map(|u| {
+            let p = (u - phase).rem_euclid(1.0);
+            (p > 1e-4 && p < 1.0 - 1e-4).then(|| (p, marquee_offset_at(travel, timing, u)))
+        })
+        .collect();
+    inner.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut frames = Vec::with_capacity(inner.len() + 2);
+    frames.push((0.0, start_x));
+    frames.extend(inner);
+    frames.push((1.0, start_x));
+    frames
+}
 /// How far the app's name rises above the middle of the bar, in DIPs: the
 /// letters sit about this low in their line box at the bar's 13 DIP size.
 const NAME_LIFT: f32 = 1.2;
@@ -564,7 +634,8 @@ impl MenuBar {
         }
         gaps.push((from, right));
         // The phrase goes beside the status icons, or in the next stretch
-        // where it fits whole; only when none is long enough is it cut short.
+        // where it fits whole; when even the widest gap is narrower, it
+        // scrolls smoothly inside that gap without overlapping other items.
         if let Some(quote) = &look.quote {
             let text = |widest: f32| {
                 gfx.text_brush_fitted(
@@ -579,7 +650,7 @@ impl MenuBar {
             // `right` already keeps the icons' gap; the other ends need one.
             let edge = |to: f32| if to == right { to } else { to - clear };
             let room = |&(from, to): &(f32, f32)| edge(to) - from - clear;
-            let whole = text(px(QUOTE_WIDTH))?;
+            let whole = text(QUOTE_MAX_SURFACE_WIDTH)?;
             let place_at = gaps
                 .iter()
                 .rposition(|gap| room(gap) >= whole.width)
@@ -590,17 +661,67 @@ impl MenuBar {
                 });
             if let Some(index) = place_at {
                 let space = room(&gaps[index]);
-                let label = if whole.width > space {
-                    text(space)?
-                } else {
-                    whole
-                };
                 let end = edge(gaps[index].1);
-                let left = end - label.width;
-                place(&quote_layer.Children()?, &label, left, 0.0)?;
-                self.zones.push((left - reach, end + reach, Action::Quote));
-                gaps[index].1 = left;
+                if whole.width <= space {
+                    self.quote_marquee_epoch = None;
+                    let left = end - whole.width;
+                    place(&quote_layer.Children()?, &whole, left, 0.0)?;
+                    self.zones.push((left - reach, end + reach, Action::Quote));
+                    gaps[index].1 = left;
+                } else {
+                    let view_width = space.floor().max(1.0);
+                    let left = end - view_width;
+                    if system::animations_enabled() {
+                        let started = match &self.quote_marquee_epoch {
+                            Some((prev, at)) if prev == quote => *at,
+                            _ => {
+                                let now = Instant::now();
+                                self.quote_marquee_epoch = Some((quote.clone(), now));
+                                now
+                            }
+                        };
+                        let viewport = c.CreateContainerVisual()?;
+                        viewport.SetSize(Vector2::new(view_width, height))?;
+                        viewport.SetOffset(Vector3::new(left.round(), 0.0, 0.0))?;
+                        viewport.SetClip(&c.CreateInsetClip()?)?;
+                        let sprite = add_visual(
+                            c,
+                            &viewport.Children()?,
+                            &whole.brush.cast()?,
+                            0.0,
+                            ((height - whole.height) / 2.0).round(),
+                            whole.width,
+                            whole.height,
+                        )?;
+                        let travel = (whole.width - view_width).max(0.0);
+                        let timing = marquee_timing(travel, scale);
+                        let total_s = timing.total_s();
+                        let phase = (started.elapsed().as_secs_f32() % total_s) / total_s;
+                        let keyframes = marquee_keyframes_at_phase(travel, timing, phase);
+                        let anim = c.CreateScalarKeyFrameAnimation()?;
+                        let linear = c.CreateLinearEasingFunction()?;
+                        anim.SetDuration(TimeSpan {
+                            Duration: (f64::from(total_s) * 10_000_000.0).round() as i64,
+                        })?;
+                        anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                        for (progress, offset_x) in keyframes {
+                            anim.InsertKeyFrameWithEasingFunction(progress, offset_x, &linear)?;
+                        }
+                        sprite.StartAnimation(h!("Offset.X"), &anim)?;
+                        quote_layer.Children()?.InsertAtTop(&viewport)?;
+                    } else {
+                        self.quote_marquee_epoch = None;
+                        let label = text(view_width)?;
+                        place(&quote_layer.Children()?, &label, left, 0.0)?;
+                    }
+                    self.zones.push((left - reach, end + reach, Action::Quote));
+                    gaps[index].1 = left;
+                }
+            } else {
+                self.quote_marquee_epoch = None;
             }
+        } else {
+            self.quote_marquee_epoch = None;
         }
         self.walk_span = gaps
             .into_iter()
@@ -1612,4 +1733,41 @@ fn track_cover_tint(track: Option<&super::Track>, light: bool) -> [u8; 3] {
         crate::gfx::media::cover_palette_color(palette)
     });
     tint_of(artwork, fallback, light)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marquee_timing_scales_with_travel_and_clamps_return() {
+        let short = marquee_timing(20.0, 1.0);
+        assert_eq!(short.scroll_s, 1.0);
+        assert_eq!(short.return_s, 0.6);
+
+        let long = marquee_timing(360.0, 1.0);
+        assert!((long.scroll_s - 10.0).abs() < 1e-4);
+        assert_eq!(long.return_s, 2.5);
+    }
+
+    #[test]
+    fn marquee_keyframes_are_periodic_bounded_and_phase_continuous() {
+        let travel = 180.0;
+        let timing = marquee_timing(travel, 1.0);
+        for phase in [0.0, 0.35, 0.75, 0.95] {
+            let frames = marquee_keyframes_at_phase(travel, timing, phase);
+            assert!(frames.len() >= 4);
+            assert_eq!(frames.first().map(|f| f.0), Some(0.0));
+            assert_eq!(frames.last().map(|f| f.0), Some(1.0));
+            let expected_start = marquee_offset_at(travel, timing, phase);
+            assert!((frames[0].1 - expected_start).abs() < 1e-4);
+            assert!((frames[frames.len() - 1].1 - expected_start).abs() < 1e-4);
+            for pair in frames.windows(2) {
+                assert!(pair[0].0 < pair[1].0, "non-increasing progress: {frames:?}");
+            }
+            for &(_, x) in &frames {
+                assert!(x <= 1e-4 && x >= -travel - 1e-4, "out of bounds: {x}");
+            }
+        }
+    }
 }

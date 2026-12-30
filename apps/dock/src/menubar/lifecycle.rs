@@ -195,6 +195,7 @@ impl MenuBar {
             widgets,
             clock_target: None,
             quotes: crate::quote::Quotes::default(),
+            quote_marquee_epoch: None,
             focus: None,
             usage: None,
             usage_anchors: Vec::new(),
