@@ -378,6 +378,9 @@ const DOCK_ACCESSORIES_TIMER: usize = 34;
 const DOCK_QUOTE_TIMER: usize = 35;
 /// The minutes left to concentrate; only while there is a session.
 const FOCUS_TIMER: usize = 36;
+/// Delayed AI usage refresh after system wake so network/daemons settle.
+const USAGE_WAKE_TIMER: usize = 37;
+const USAGE_WAKE_DELAY_MS: u32 = 8_000;
 const DRAG_POLL_MS: u32 = 16;
 
 /// Screen-edge strip that reveals a hidden dock, in physical pixels.

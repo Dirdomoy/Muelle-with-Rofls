@@ -881,22 +881,40 @@ fn display_scope_preserves_older_defaults_and_round_trips_without_changing_other
 #[test]
 fn quotes_are_off_by_default_and_kept_short_and_clean() -> Result<(), serde_json::Error> {
     let older: Config = serde_json::from_str("{}")?;
-    assert!(!older.menu_bar_quote && older.quotes.is_empty());
+    assert!(!older.menu_bar_quote && older.quotes.is_empty() && older.quotes_file.is_none());
     let mut quotes = vec![
         "  You got this!\n".to_owned(),
         " \t".into(),
-        "é".repeat(200),
+        "é".repeat(600),
     ];
-    quotes.extend((0..9).map(|n| format!("Quote {n}")));
+    quotes.extend((0..10).map(|n| format!("Quote {n}")));
     let kept = Config {
         quotes,
         ..Config::default()
     }
     .sanitized()
     .quotes;
-    assert_eq!(kept.len(), crate::MAX_QUOTES);
+    assert_eq!(kept.len(), 12);
     assert_eq!(kept[0], "You got this!");
     assert_eq!(kept[1].chars().count(), crate::MAX_QUOTE_CHARS);
+    Ok(())
+}
+
+#[test]
+fn quotes_file_sanitizes_and_enables_dock_quote() -> Result<(), serde_json::Error> {
+    let blank = Config {
+        quotes_file: Some("   ".into()),
+        ..Config::default()
+    }
+    .sanitized();
+    assert_eq!(blank.quotes_file, None);
+
+    let cfg: Config = serde_json::from_str(
+        r#"{"dockQuote":true,"quotesFile":"C:\\quotes.md","dockWidgetOrder":["quote"]}"#,
+    )?;
+    let cfg = cfg.sanitized();
+    assert_eq!(cfg.quotes_file.as_deref(), Some(r"C:\quotes.md"));
+    assert!(cfg.dock_widgets().contains(&DockWidget::Quote));
     Ok(())
 }
 

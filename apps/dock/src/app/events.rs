@@ -1314,6 +1314,9 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         USAGE_CHANGED => with_app("uso de IA", App::usage_changed),
         WM_TIMER if w.0 == USAGE_TIMER => with_app("uso de IA en el dock", App::update_dock_usage),
+        WM_TIMER if w.0 == super::USAGE_WAKE_TIMER => {
+            with_app("reanudar uso de IA", App::usage_wake_tick)
+        }
         WM_TIMER if w.0 == super::DOCK_MONITOR_TIMER => {
             with_app("monitor del dock", App::dock_monitor_tick)
         }
@@ -1473,6 +1476,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.sync_companion();
                 app.moments.rested();
                 app.arm_welcome();
+                app.usage_resumed();
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.

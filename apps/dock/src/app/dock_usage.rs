@@ -87,6 +87,33 @@ impl App {
         self.update_dock_usage()
     }
 
+    /// Resets cooldowns and schedules a forced refresh shortly after wake.
+    pub(super) fn usage_resumed(&mut self) {
+        if let Some(monitor) = &self.dock_usage.monitor {
+            monitor.reset_cooldown();
+            // SAFETY: `self.input` is this live window on its owning UI thread.
+            unsafe {
+                SetTimer(
+                    Some(self.input),
+                    super::USAGE_WAKE_TIMER,
+                    super::USAGE_WAKE_DELAY_MS,
+                    None,
+                );
+            }
+        }
+    }
+
+    pub(super) fn usage_wake_tick(&mut self) -> Result<()> {
+        // SAFETY: `self.input` is this live window on its owning UI thread.
+        unsafe {
+            let _ = KillTimer(Some(self.input), super::USAGE_WAKE_TIMER);
+        }
+        if let Some(monitor) = self.dock_usage.monitor.clone() {
+            monitor.refresh(true);
+        }
+        self.update_dock_usage()
+    }
+
     /// Reads the monitor again, which looks for running AIs and asks the
     /// providers when it is time to, both off this thread.
     pub(super) fn update_dock_usage(&mut self) -> Result<()> {

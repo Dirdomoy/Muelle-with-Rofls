@@ -36,6 +36,8 @@ pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// lower cadence so background refreshes stay conservative while manual
 /// refreshes still run immediately.
 pub(super) const ANTIGRAVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// Shorter retry cadence when Antigravity's last query failed (e.g. right after wake).
+pub(super) const ANTIGRAVITY_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 /// How long a scan of the running clients stands. The menu bar refreshes on
 /// most window events (several times per minimize), and a scan walks every
 /// process: 8-23 ms each, which held the Dock's genie (issue #120).
@@ -121,13 +123,18 @@ pub(super) fn plan_refresh(
     last_started_elapsed: Option<Duration>,
     last_antigravity_elapsed: Option<Duration>,
     force: bool,
+    antigravity_retry: bool,
 ) -> RefreshPlan {
+    let antigravity_interval = if antigravity_retry {
+        ANTIGRAVITY_RETRY_INTERVAL
+    } else {
+        ANTIGRAVITY_REFRESH_INTERVAL
+    };
     let antigravity_due = active.antigravity
         && (force
             || !last_active.antigravity
             || !last_active.providers.has(Provider::Gemini)
-            || last_antigravity_elapsed
-                .is_none_or(|elapsed| elapsed >= ANTIGRAVITY_REFRESH_INTERVAL));
+            || last_antigravity_elapsed.is_none_or(|elapsed| elapsed >= antigravity_interval));
     let mut providers = regular_providers(active);
     let other_due = force
         || providers != regular_providers(last_active)
@@ -246,6 +253,18 @@ impl Monitor {
         self.last_active.set(ActiveClients::default());
     }
 
+    /// Clears cooldowns and cached client-scan timestamp (e.g. after system wake).
+    pub fn reset_cooldown(&self) {
+        self.last_started.set(None);
+        self.last_antigravity_started.set(None);
+        self.last_active.set(ActiveClients::default());
+        let mut stored = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        stored.1 = None;
+    }
+
     pub(super) fn record_active(&self, active: ActiveClients) {
         let last = self.last_active.replace(active);
         if !active.claude_desktop || !last.claude_desktop {
@@ -289,6 +308,14 @@ impl Monitor {
             self.mark_inactive();
             return;
         }
+        let antigravity_retry = {
+            let stored = self
+                .current
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let gemini = stored.get(Provider::Gemini);
+            gemini.state != State::Ready || gemini.windows.is_empty()
+        };
         let plan = plan_refresh(
             active,
             self.last_active.get(),
@@ -297,6 +324,7 @@ impl Monitor {
                 .get()
                 .map(|then| then.elapsed()),
             force,
+            antigravity_retry,
         );
         if !plan.providers.any() {
             if active != self.last_active.get() {
@@ -442,6 +470,7 @@ mod tests {
             Some(elapsed),
             Some(ANTIGRAVITY_REFRESH_INTERVAL),
             false,
+            false,
         );
         let worker: RefreshPlan = serde_json::from_str(&serde_json::to_string(&plan)?)?;
         assert!(worker.should_query(Provider::Gemini, both));
@@ -479,6 +508,7 @@ mod tests {
             Some(REFRESH_INTERVAL),
             Some(REFRESH_INTERVAL),
             false,
+            false,
         );
         let worker: RefreshPlan = serde_json::from_str(&serde_json::to_string(&plan)?)?;
         let mut fresh = both;
@@ -514,6 +544,7 @@ mod tests {
                 Some(Duration::ZERO),
                 Some(Duration::ZERO),
                 true,
+                false,
             );
             assert!(plan.should_query(Provider::Gemini, scheduled));
             assert!(!plan.should_query(Provider::Gemini, changed));
@@ -533,8 +564,43 @@ mod tests {
             Some(REFRESH_INTERVAL),
             Some(Duration::ZERO),
             false,
+            false,
         );
         assert!(plan.should_query(Provider::Gemini, cli));
+    }
+
+    #[test]
+    fn antigravity_retries_after_short_backoff_when_unavailable_and_waits_15m_when_ready() {
+        let agy = antigravity_and_codex();
+        let retry_plan = plan_refresh(
+            agy,
+            agy,
+            Some(Duration::ZERO),
+            Some(ANTIGRAVITY_RETRY_INTERVAL),
+            false,
+            true,
+        );
+        assert!(retry_plan.antigravity);
+
+        let steady_too_soon = plan_refresh(
+            agy,
+            agy,
+            Some(Duration::ZERO),
+            Some(ANTIGRAVITY_RETRY_INTERVAL),
+            false,
+            false,
+        );
+        assert!(!steady_too_soon.antigravity);
+
+        let steady_due = plan_refresh(
+            agy,
+            agy,
+            Some(Duration::ZERO),
+            Some(ANTIGRAVITY_REFRESH_INTERVAL),
+            false,
+            false,
+        );
+        assert!(steady_due.antigravity);
     }
 
     #[test]

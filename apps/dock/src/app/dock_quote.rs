@@ -23,8 +23,13 @@ use crate::{
 };
 
 const HIDE: u32 = 390;
+pub(super) const QUOTE_NEXT: u32 = 391;
+pub(super) const QUOTE_RANDOM: u32 = 392;
+pub(super) const QUOTE_PICK_FILE: u32 = 393;
+pub(super) const QUOTE_CLEAR_FILE: u32 = 394;
 /// The first phrase's command; the others follow it.
 pub(super) const QUOTE: u32 = 400;
+const COMPACT_MENU_THRESHOLD: usize = 12;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -36,24 +41,68 @@ pub(super) struct State {
     armed: Option<QuoteChange>,
 }
 
-/// The phrases, the one that shows checked, then where to edit them.
-pub(super) fn menu_items(quotes: &Quotes) -> Vec<MenuItem> {
+/// The phrases (or compact Next/Random controls for large lists), then file picker & settings.
+pub(super) fn menu_items(quotes: &Quotes, has_file: bool) -> Vec<MenuItem> {
+    let ru = strings::language() == muelle_config::Language::Ru;
     let current = quotes.current();
-    let mut items: Vec<_> = quotes
-        .list
-        .iter()
-        .enumerate()
-        .map(|(index, quote)| MenuItem::Action {
+    let mut items = Vec::new();
+    if quotes.list.len() <= COMPACT_MENU_THRESHOLD {
+        items.extend(quotes.list.iter().enumerate().map(|(index, quote)| MenuItem::Action {
             command: QUOTE + index as u32,
             label: quote.replace('&', "&&"),
             checked: index == current,
             enabled: true,
             icon: None,
-        })
-        .collect();
+        }));
+    } else {
+        if let Some(active) = quotes.text() {
+            let preview = truncate_preview(active, 56);
+            let label = format!("{} ({}/{})", preview.replace('&', "&&"), current + 1, quotes.list.len());
+            items.push(MenuItem::Action {
+                command: 0,
+                label,
+                checked: true,
+                enabled: false,
+                icon: None,
+            });
+            items.push(MenuItem::Separator);
+        }
+        items.push(MenuItem::action(
+            QUOTE_NEXT,
+            if ru { "Следующая цитата" } else { "Next quote" },
+        ));
+        items.push(MenuItem::action(
+            QUOTE_RANDOM,
+            if ru { "Случайная цитата" } else { "Random quote" },
+        ));
+    }
     items.push(MenuItem::Separator);
+    items.push(MenuItem::action(
+        QUOTE_PICK_FILE,
+        if ru {
+            "Выбрать файл цитат (.md / .txt)..."
+        } else {
+            "Choose quotes file (.md / .txt)..."
+        },
+    ));
+    if has_file {
+        items.push(MenuItem::action(
+            QUOTE_CLEAR_FILE,
+            if ru { "Отвязать файл цитат" } else { "Clear quotes file" },
+        ));
+    }
     items.push(MenuItem::action(SETTINGS, strings::text().edit_quotes));
     items
+}
+
+fn truncate_preview(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
 }
 
 impl App {
@@ -66,7 +115,7 @@ impl App {
             // The time left to concentrate takes the phrase's place.
             let text = self
                 .focus_label()
-                .or_else(|| quote::showing(&self.config).map(str::to_owned))
+                .or_else(|| quote::showing(&self.config))
                 .unwrap_or_default();
             if self.dock_quote.text != text {
                 self.dock_quote.text = text;
@@ -85,7 +134,7 @@ impl App {
     /// Wakes when the phrase is to change, while one shows.
     fn arm_dock_quote(&mut self) {
         let shows = self.dock_quote.card.is_some() || self.mirrors_show(DockWidget::Quote);
-        let wanted = (shows && self.config.quotes.len() > 1)
+        let wanted = (shows && quote::resolve_list(&self.config).len() > 1)
             .then_some(self.config.quote_change)
             .filter(|&change| change != QuoteChange::Never);
         if self.dock_quote.armed == wanted {
@@ -210,7 +259,7 @@ impl App {
         let mut items = if self.focus.is_some() {
             self.focus_items()
         } else {
-            menu_items(&Quotes::new(&self.config))
+            menu_items(&Quotes::new(&self.config), self.config.quotes_file.is_some())
         };
         if self.config.dock_quote {
             items.extend([
@@ -255,6 +304,20 @@ impl App {
                 self.refresh_dock()?;
                 self.hide_if_unused()?;
             }
+            QUOTE_NEXT => {
+                let quotes = Quotes::new(&self.config);
+                self.next_quote(&quotes)?;
+            }
+            QUOTE_RANDOM => {
+                let quotes = Quotes::new(&self.config);
+                self.random_quote(&quotes)?;
+            }
+            QUOTE_PICK_FILE => {
+                self.pick_quotes_file();
+            }
+            QUOTE_CLEAR_FILE => {
+                self.clear_quotes_file()?;
+            }
             command if command >= QUOTE => {
                 self.choose_quote(&Quotes::new(&self.config), command)?;
             }
@@ -266,12 +329,66 @@ impl App {
     /// Shows the phrase picked in either menu, in both places, and keeps it.
     pub(super) fn choose_quote(&mut self, quotes: &Quotes, command: u32) -> Result<()> {
         let offset = quotes.offset_for(command.saturating_sub(QUOTE) as usize);
+        self.apply_quote_offset(offset)
+    }
+
+    pub(super) fn next_quote(&mut self, quotes: &Quotes) -> Result<()> {
+        self.apply_quote_offset(quotes.next_offset())
+    }
+
+    pub(super) fn random_quote(&mut self, quotes: &Quotes) -> Result<()> {
+        self.apply_quote_offset(quotes.random_offset())
+    }
+
+    pub(super) fn apply_quote_offset(&mut self, offset: u32) -> Result<()> {
         self.config.quote_offset = offset;
         if let Some(bar) = &mut self.menubar {
             bar.set_quotes(&self.gfx, Quotes::in_menu_bar(&self.config))?;
         }
         self.sync_dock_quote();
         let patch = serde_json::Map::from_iter([("quoteOffset".to_owned(), offset.into())]);
+        muelle_config::update_preferences(&muelle_config::default_path(), patch)?;
+        Ok(())
+    }
+
+    pub(super) fn pick_quotes_file(&self) {
+        let initial = self.config.quotes_file.clone();
+        let ru = strings::language() == muelle_config::Language::Ru;
+        let (label, all) = if ru {
+            ("Файлы цитат (*.md, *.txt)", "Все файлы (*.*)")
+        } else {
+            ("Quotes files (*.md, *.txt)", "All files (*.*)")
+        };
+        std::thread::spawn(move || {
+            let Some(picked) = muelle_shell::folder::pick_text_file(0, initial.as_deref(), label, all)
+            else {
+                return;
+            };
+            let patch = serde_json::Map::from_iter([
+                ("quotesFile".to_owned(), picked.into()),
+                ("quoteOffset".to_owned(), 0.into()),
+            ]);
+            if let Err(error) =
+                muelle_config::update_preferences(&muelle_config::default_path(), patch)
+            {
+                muelle_shell::log::line(&format!("выбор файла цитат: {error:#}"));
+                return;
+            }
+            muelle_shell::dock_link::notify_config_changed();
+        });
+    }
+
+    pub(super) fn clear_quotes_file(&mut self) -> Result<()> {
+        self.config.quotes_file = None;
+        self.config.quote_offset = 0;
+        if let Some(bar) = &mut self.menubar {
+            bar.set_quotes(&self.gfx, Quotes::in_menu_bar(&self.config))?;
+        }
+        self.sync_dock_quote();
+        let patch = serde_json::Map::from_iter([
+            ("quotesFile".to_owned(), serde_json::Value::Null),
+            ("quoteOffset".to_owned(), 0.into()),
+        ]);
         muelle_config::update_preferences(&muelle_config::default_path(), patch)?;
         Ok(())
     }
@@ -283,11 +400,14 @@ mod tests {
 
     #[test]
     fn the_quote_that_shows_is_checked_and_editing_comes_last() {
-        let items = menu_items(&Quotes::new(&muelle_config::Config {
-            quotes: vec!["Rest & go".into(), "Small steps".into()],
-            quote_offset: 1,
-            ..muelle_config::Config::default()
-        }));
+        let items = menu_items(
+            &Quotes::new(&muelle_config::Config {
+                quotes: vec!["Rest & go".into(), "Small steps".into()],
+                quote_offset: 1,
+                ..muelle_config::Config::default()
+            }),
+            false,
+        );
         let commands: Vec<_> = items
             .iter()
             .map(|item| match item {
@@ -303,9 +423,34 @@ mod tests {
                 (QUOTE, false),
                 (QUOTE + 1, true),
                 (0, false),
+                (QUOTE_PICK_FILE, false),
                 (SETTINGS, false)
             ]
         );
         assert!(matches!(&items[0], MenuItem::Action { label, .. } if label == "Rest && go"));
+    }
+
+    #[test]
+    fn large_quote_lists_render_compact_menu() {
+        let quotes: Vec<String> = (1..=50).map(|i| format!("Quote {i}")).collect();
+        let items = menu_items(
+            &Quotes::new(&muelle_config::Config {
+                quotes,
+                quote_offset: 0,
+                ..muelle_config::Config::default()
+            }),
+            true,
+        );
+        let commands: Vec<u32> = items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { command, .. } => Some(*command),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [0, QUOTE_NEXT, QUOTE_RANDOM, QUOTE_PICK_FILE, QUOTE_CLEAR_FILE, SETTINGS]
+        );
     }
 }

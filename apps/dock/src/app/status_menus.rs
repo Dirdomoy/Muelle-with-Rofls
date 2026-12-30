@@ -8,7 +8,13 @@ use muelle_shell::{
 };
 use windows::Win32::Foundation::POINT;
 
-use super::{App, dock_quote::QUOTE, events::with_app_value, lifecycle::main_window, with_app};
+use super::{
+    App,
+    dock_quote::{QUOTE, QUOTE_CLEAR_FILE, QUOTE_NEXT, QUOTE_PICK_FILE, QUOTE_RANDOM},
+    events::with_app_value,
+    lifecycle::main_window,
+    with_app,
+};
 use crate::{
     gfx::Gfx,
     menu::{self, MenuItem},
@@ -48,14 +54,16 @@ pub(super) fn show(
     placement: menu::Placement,
 ) {
     let mut quotes = Quotes::default();
+    let mut has_quotes_file = false;
     let (items, outputs, inputs) = match kind {
         StatusMenu::Quotes => {
             let focus = with_app_value("frases de la barra", |app| {
                 quotes = Quotes::new(&app.config);
+                has_quotes_file = app.config.quotes_file.is_some();
                 Ok(app.focus.is_some().then(|| app.focus_items()))
             });
             (
-                focus.unwrap_or_else(|| super::dock_quote::menu_items(&quotes)),
+                focus.unwrap_or_else(|| super::dock_quote::menu_items(&quotes, has_quotes_file)),
                 Vec::new(),
                 Vec::new(),
             )
@@ -107,6 +115,21 @@ pub(super) fn show(
         SETTINGS => open(kind),
         command if kind == StatusMenu::Quotes && super::focus::is_command(command) => {
             with_app("concentración", |app| app.focus_command(command))
+        }
+        QUOTE_NEXT if kind == StatusMenu::Quotes => {
+            with_app("siguiente frase", |app| app.next_quote(&quotes))
+        }
+        QUOTE_RANDOM if kind == StatusMenu::Quotes => {
+            with_app("frase aleatoria", |app| app.random_quote(&quotes))
+        }
+        QUOTE_PICK_FILE if kind == StatusMenu::Quotes => {
+            with_app("elegir archivo de frases", |app| {
+                app.pick_quotes_file();
+                Ok(())
+            })
+        }
+        QUOTE_CLEAR_FILE if kind == StatusMenu::Quotes => {
+            with_app("quitar archivo de frases", App::clear_quotes_file)
         }
         command if command >= QUOTE => {
             with_app("cambiar la frase", |app| app.choose_quote(&quotes, command))

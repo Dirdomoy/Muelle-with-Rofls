@@ -357,6 +357,14 @@ pub fn pick_font(owner: isize, fonts: &str) -> Option<String> {
     pick_with(owner, None, Pick::Font { fonts })
 }
 
+/// Asks for a Markdown or text file, opened next to `initial`; `None` if cancelled.
+///
+/// Initializes COM on the calling thread for the duration of the call.
+#[must_use]
+pub fn pick_text_file(owner: isize, initial: Option<&str>, label: &str, all: &str) -> Option<String> {
+    pick_with(owner, initial, Pick::TextFile { label, all })
+}
+
 /// What the standard dialog asks for.
 #[derive(Clone, Copy)]
 enum Pick<'a> {
@@ -364,6 +372,10 @@ enum Pick<'a> {
     /// Names of the two file types listed.
     File {
         apps: &'a str,
+        all: &'a str,
+    },
+    TextFile {
+        label: &'a str,
         all: &'a str,
     },
     Image {
@@ -390,7 +402,7 @@ fn pick_with(owner: isize, initial: Option<&str>, kind: Pick<'_>) -> Option<Stri
 fn start_folder(initial: &str, kind: Pick<'_>) -> Option<String> {
     match kind {
         Pick::Folder => Some(initial.to_owned()),
-        Pick::File { .. } => std::path::Path::new(initial)
+        Pick::File { .. } | Pick::TextFile { .. } => std::path::Path::new(initial)
             .parent()
             .filter(|parent| parent.is_absolute())
             .map(|parent| parent.to_string_lossy().into_owned()),
@@ -419,6 +431,21 @@ fn pick_in_apartment(
                     COMDLG_FILTERSPEC {
                         pszName: PCWSTR(apps.as_ptr()),
                         pszSpec: w!("*.exe;*.lnk;*.url;*.appref-ms"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: PCWSTR(all.as_ptr()),
+                        pszSpec: w!("*.*"),
+                    },
+                ];
+                dialog.SetFileTypes(&types)?;
+            }
+            Pick::TextFile { label, all } => {
+                dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+                let (label, all) = (HSTRING::from(label), HSTRING::from(all));
+                let types = [
+                    COMDLG_FILTERSPEC {
+                        pszName: PCWSTR(label.as_ptr()),
+                        pszSpec: w!("*.md;*.txt"),
                     },
                     COMDLG_FILTERSPEC {
                         pszName: PCWSTR(all.as_ptr()),

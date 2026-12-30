@@ -377,31 +377,31 @@ fn antigravity_refreshes_at_lower_cadence_without_blocking_other_providers() {
 
     // First detection of Antigravity runs immediately.
     assert_eq!(
-        plan_refresh(agy_only, ActiveClients::default(), None, None, false),
+        plan_refresh(agy_only, ActiveClients::default(), None, None, false, false),
         antigravity
     );
 
     // At 5 minutes, Antigravity alone stays idle until its lower cadence elapses.
     assert_eq!(
-        plan_refresh(agy_only, agy_only, Some(five_min), Some(five_min), false),
+        plan_refresh(agy_only, agy_only, Some(five_min), Some(five_min), false, false),
         RefreshPlan::default()
     );
 
     // Manual refresh always queries Antigravity immediately.
     assert_eq!(
-        plan_refresh(agy_only, agy_only, Some(five_min), Some(five_min), true),
+        plan_refresh(agy_only, agy_only, Some(five_min), Some(five_min), true, false),
         antigravity
     );
 
     // When Codex is also running, the 5-minute refresh skips Antigravity.
     assert_eq!(
-        plan_refresh(both, both, Some(five_min), Some(five_min), false),
+        plan_refresh(both, both, Some(five_min), Some(five_min), false, false),
         codex
     );
 
     // Opening Codex while Antigravity is already fresh does not re-query Antigravity.
     assert_eq!(
-        plan_refresh(both, agy_only, Some(five_min), Some(five_min), false),
+        plan_refresh(both, agy_only, Some(five_min), Some(five_min), false, false),
         codex
     );
 
@@ -412,6 +412,7 @@ fn antigravity_refreshes_at_lower_cadence_without_blocking_other_providers() {
             both,
             Some(five_min),
             Some(ANTIGRAVITY_REFRESH_INTERVAL),
+            false,
             false,
         ),
         RefreshPlan {
@@ -495,6 +496,7 @@ fn closing_another_provider_while_antigravity_is_fresh_updates_active_state() {
             monitor.last_active.get(),
             Some(std::time::Duration::from_secs(60)),
             Some(std::time::Duration::from_secs(60)),
+            false,
             false,
         ),
         codex

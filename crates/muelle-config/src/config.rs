@@ -234,10 +234,12 @@ pub struct Config {
     pub menu_bar_quote: bool,
     /// The phrases, for the menu bar and the Dock's card (`dock_quote`).
     pub quotes: Vec<String>,
+    /// Optional path to an external `.md` or `.txt` file containing quotes.
+    pub quotes_file: Option<String>,
     pub quote_change: QuoteChange,
     /// Which phrase shows: its place in the list, counted on from the hour or
     /// the day while they change by themselves (see the Dock's `quote`).
-    pub quote_offset: u8,
+    pub quote_offset: u32,
     /// The notch grows into its popup, as one piece.
     pub menu_bar_island_merged: bool,
     /// The grown notch takes the colour of what is playing, as a solid shape,
@@ -427,7 +429,9 @@ impl Config {
                 DockWidget::Usage => self.dock_usage,
                 DockWidget::Monitor => self.dock_system_monitor,
                 DockWidget::Shelf => self.dock_shelf,
-                DockWidget::Quote => self.dock_quote && !self.quotes.is_empty(),
+                DockWidget::Quote => {
+                    self.dock_quote && (!self.quotes.is_empty() || self.quotes_file.is_some())
+                }
                 DockWidget::Accessories => self.dock_accessories,
                 DockWidget::Status => self.dock_status,
                 DockWidget::Unknown => false,
@@ -594,6 +598,10 @@ impl Config {
             .filter(|quote| !quote.is_empty())
             .take(MAX_QUOTES)
             .collect();
+        self.quotes_file = self
+            .quotes_file
+            .map(|file| file.trim().to_owned())
+            .filter(|file| !file.is_empty());
         self.menu_bar_music_folder = self
             .menu_bar_music_folder
             .map(|folder| folder.trim().to_owned())
@@ -766,6 +774,7 @@ impl Default for Config {
             menu_bar_clock_size: 13,
             menu_bar_quote: false,
             quotes: Vec::new(),
+            quotes_file: None,
             quote_change: QuoteChange::Never,
             quote_offset: 0,
             menu_bar_island_merged: true,

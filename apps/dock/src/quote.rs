@@ -1,6 +1,12 @@
 //! The user's own phrases (issue #320), in the menu bar and in a Dock card:
 //! which one shows now, and when the next one follows.
 
+use std::{
+    fs,
+    sync::{Arc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use muelle_config::{Config, QuoteChange};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -8,15 +14,59 @@ use crate::menubar::days_from_civil;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Quotes {
-    pub list: Vec<String>,
+    pub list: Arc<Vec<String>>,
     change: QuoteChange,
-    offset: u8,
+    offset: u32,
+}
+
+struct CachedFile {
+    path: String,
+    len: u64,
+    modified: Option<SystemTime>,
+    quotes: Arc<Vec<String>>,
+}
+
+static FILE_CACHE: OnceLock<Mutex<Option<CachedFile>>> = OnceLock::new();
+
+/// Resolves the active quote list from `config.quotes_file` (cached by mtime/size),
+/// falling back to `config.quotes` when no file is set or it yields no lines.
+pub fn resolve_list(config: &Config) -> Arc<Vec<String>> {
+    if let Some(path) = config.quotes_file.as_deref() {
+        let meta = fs::metadata(path).ok();
+        let len = meta.as_ref().map_or(0, fs::Metadata::len);
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        let cache = FILE_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock()
+            && let Some(entry) = guard.as_ref()
+            && entry.path == path
+            && entry.len == len
+            && entry.modified == modified
+        {
+            if !entry.quotes.is_empty() {
+                return Arc::clone(&entry.quotes);
+            }
+            return Arc::new(config.quotes.clone());
+        }
+        let loaded = Arc::new(muelle_config::load_quotes_file(path));
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some(CachedFile {
+                path: path.to_owned(),
+                len,
+                modified,
+                quotes: Arc::clone(&loaded),
+            });
+        }
+        if !loaded.is_empty() {
+            return loaded;
+        }
+    }
+    Arc::new(config.quotes.clone())
 }
 
 impl Quotes {
     pub fn new(config: &Config) -> Self {
         Self {
-            list: config.quotes.clone(),
+            list: resolve_list(config),
             change: config.quote_change,
             offset: config.quote_offset,
         }
@@ -41,25 +91,47 @@ impl Quotes {
     }
 
     /// The offset that makes the phrase at `index` show now.
-    pub fn offset_for(&self, index: usize) -> u8 {
+    pub fn offset_for(&self, index: usize) -> u32 {
         offset_at(self.list.len(), index, period(self.change))
+    }
+
+    /// The offset that advances to the next phrase in the list.
+    pub fn next_offset(&self) -> u32 {
+        let len = self.list.len().max(1);
+        self.offset_for((self.current() + 1) % len)
+    }
+
+    /// The offset that jumps to a pseudo-random phrase (different from current when len > 1).
+    pub fn random_offset(&self) -> u32 {
+        let len = self.list.len();
+        if len < 2 {
+            return 0;
+        }
+        let current = self.current();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as u64 ^ d.as_secs());
+        let mut x = nanos ^ ((current as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        let pick = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) as usize) % (len - 1);
+        let index = if pick >= current { pick + 1 } else { pick };
+        self.offset_for(index)
     }
 }
 
-/// `Quotes::text` without copying the list, for the Dock's every frame.
-pub fn showing(config: &Config) -> Option<&str> {
-    let current = place(
-        config.quotes.len(),
-        config.quote_offset,
-        period(config.quote_change),
-    );
-    config.quotes.get(current).map(String::as_str)
+/// The active phrase text for the Dock's card.
+pub fn showing(config: &Config) -> Option<String> {
+    let list = resolve_list(config);
+    let current = place(list.len(), config.quote_offset, period(config.quote_change));
+    list.get(current).cloned()
 }
 
 /// How long the phrase that shows now stays, in milliseconds; `None` when it
 /// does not change by itself.
 pub fn time_left(config: &Config) -> Option<u32> {
-    if config.quotes.len() < 2 {
+    if resolve_list(config).len() < 2 {
         return None;
     }
     // SAFETY: Returns the current local time by value.
@@ -75,13 +147,13 @@ pub fn time_left(config: &Config) -> Option<u32> {
     }
 }
 
-fn place(count: usize, offset: u8, period: usize) -> usize {
-    (period + usize::from(offset)) % count.max(1)
+fn place(count: usize, offset: u32, period: usize) -> usize {
+    (period + offset as usize) % count.max(1)
 }
 
-fn offset_at(count: usize, index: usize, period: usize) -> u8 {
+fn offset_at(count: usize, index: usize, period: usize) -> u32 {
     let count = count.max(1);
-    ((index + count - period % count) % count) as u8
+    ((index % count + count - period % count) % count) as u32
 }
 
 /// The hours or days gone by, in local time.
@@ -107,7 +179,7 @@ fn period(change: QuoteChange) -> usize {
 mod tests {
     use super::*;
 
-    fn config(change: QuoteChange, offset: u8) -> Config {
+    fn config(change: QuoteChange, offset: u32) -> Config {
         Config {
             menu_bar_quote: true,
             quotes: ["one", "two", "three"].map(str::to_owned).to_vec(),
@@ -129,13 +201,34 @@ mod tests {
     }
 
     #[test]
+    fn offsets_above_255_and_markdown_files_work() {
+        let count = 1500;
+        let offset = offset_at(count, 1374, 12345);
+        assert_eq!(place(count, offset, 12345), 1374);
+
+        let path = std::env::temp_dir().join(format!("muelle-quotes-{}.md", std::process::id()));
+        let _ = fs::write(&path, "## 2024\n1. First\n2. Second\n");
+        let cfg = Config {
+            menu_bar_quote: true,
+            quotes_file: Some(path.to_string_lossy().into_owned()),
+            quote_offset: 1,
+            ..Config::default()
+        };
+        let quotes = Quotes::new(&cfg);
+        assert_eq!(quotes.text(), Some("Second"));
+        assert_ne!(quotes.random_offset(), quotes.offset_for(1));
+        assert_eq!(showing(&cfg).as_deref(), Some("Second"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn a_fixed_quote_stays_and_the_bar_shows_none_while_off() {
         let mut fixed = config(QuoteChange::Never, 2);
         assert_eq!(Quotes::in_menu_bar(&fixed).text(), Some("three"));
-        assert_eq!(showing(&fixed), Some("three"));
+        assert_eq!(showing(&fixed).as_deref(), Some("three"));
         // A shorter list than when it was chosen still shows one of them.
         fixed.quotes.truncate(2);
-        assert_eq!(showing(&fixed), Some("one"));
+        assert_eq!(showing(&fixed).as_deref(), Some("one"));
         fixed.menu_bar_quote = false;
         assert_eq!(Quotes::in_menu_bar(&fixed).text(), None);
         fixed.quotes.clear();
