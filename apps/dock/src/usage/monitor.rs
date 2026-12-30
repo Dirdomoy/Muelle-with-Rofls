@@ -131,6 +131,7 @@ pub(super) fn antigravity_cadence(retry: bool, active_turn: bool) -> Duration {
     }
 }
 
+#[cfg(test)]
 pub(super) fn plan_refresh(
     active: ActiveClients,
     last_active: ActiveClients,

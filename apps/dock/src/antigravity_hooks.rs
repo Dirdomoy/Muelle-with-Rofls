@@ -94,6 +94,35 @@ pub fn hook_main(stage: Option<&str>) {
     let _ = stdout.flush();
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopOutcome {
+    KeepActive,
+    ClearOnly,
+    NotifyDone,
+}
+
+fn classify_stop(event: &Value) -> StopOutcome {
+    let reason = event
+        .get("terminationReason")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if reason == "USER_CANCELED" {
+        return StopOutcome::ClearOnly;
+    }
+    if reason == "TERMINAL_STEP_TYPE" {
+        return StopOutcome::KeepActive;
+    }
+    if event
+        .get("fullyIdle")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        StopOutcome::NotifyDone
+    } else {
+        StopOutcome::KeepActive
+    }
+}
+
 fn handle_event(dir: &Path, stage: Option<&str>, event: &Value, now: u64) {
     let raw_id = event
         .get("conversationId")
@@ -117,24 +146,41 @@ fn handle_event(dir: &Path, stage: Option<&str>, event: &Value, now: u64) {
             claude::clear_session_notices(&session);
             claude::notify_dock();
         }
-        "stop" => {
-            let _ = std::fs::remove_file(active_path(dir, &id));
-            if !claude::notices_enabled() {
-                return;
+        "stop" => match classify_stop(event) {
+            StopOutcome::KeepActive => {
+                let entry = ActiveSession {
+                    id: id.clone(),
+                    project,
+                    updated_ms: now,
+                };
+                if let Ok(json_text) = serde_json::to_string(&entry) {
+                    let _ = write_atomic(&active_path(dir, &id), &json_text);
+                }
+                claude::notify_dock();
             }
-            let notice = Notice::external(
-                format!("{session}-done"),
-                session,
-                Kind::Done,
-                Source::Antigravity,
-                project,
-                find_antigravity_window(),
-                now,
-                now + DONE_SHOWN_MS,
-            );
-            claude::write_external_notice(notice);
-            claude::notify_dock();
-        }
+            StopOutcome::ClearOnly => {
+                let _ = std::fs::remove_file(active_path(dir, &id));
+                claude::clear_session_notices(&session);
+                claude::notify_dock();
+            }
+            StopOutcome::NotifyDone => {
+                let _ = std::fs::remove_file(active_path(dir, &id));
+                if claude::notices_enabled() {
+                    let notice = Notice::external(
+                        format!("{session}-done"),
+                        session,
+                        Kind::Done,
+                        Source::Antigravity,
+                        project,
+                        find_antigravity_window(),
+                        now,
+                        now + DONE_SHOWN_MS,
+                    );
+                    claude::write_external_notice(notice);
+                }
+                claude::notify_dock();
+            }
+        },
         _ => {}
     }
 }
@@ -143,6 +189,12 @@ fn extract_project(event: &Value) -> String {
     let raw = event
         .get("workspacePath")
         .or_else(|| event.get("cwd"))
+        .or_else(|| {
+            event
+                .get("workspacePaths")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+        })
         .and_then(Value::as_str)
         .unwrap_or_default();
     let name = raw
@@ -385,5 +437,37 @@ mod tests {
         assert_eq!(count_active_in(&dir, now), 1);
         assert!(!active_path(&dir, "two").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_is_classified_by_idle_state_and_termination_reason() {
+        assert_eq!(
+            classify_stop(&json!({ "fullyIdle": false, "terminationReason": "NO_TOOL_CALL" })),
+            StopOutcome::KeepActive
+        );
+        assert_eq!(
+            classify_stop(&json!({ "terminationReason": "NO_TOOL_CALL" })),
+            StopOutcome::KeepActive
+        );
+        assert_eq!(
+            classify_stop(&json!({ "fullyIdle": true, "terminationReason": "TERMINAL_STEP_TYPE" })),
+            StopOutcome::KeepActive
+        );
+        assert_eq!(
+            classify_stop(&json!({ "fullyIdle": true, "terminationReason": "USER_CANCELED" })),
+            StopOutcome::ClearOnly
+        );
+        assert_eq!(
+            classify_stop(&json!({ "fullyIdle": true, "terminationReason": "NO_TOOL_CALL" })),
+            StopOutcome::NotifyDone
+        );
+    }
+
+    #[test]
+    fn extract_project_reads_workspace_paths_array() {
+        let event = json!({
+            "workspacePaths": ["G:\\AI\\Antigravity Projects\\Software Development"]
+        });
+        assert_eq!(extract_project(&event), "Software Development");
     }
 }
