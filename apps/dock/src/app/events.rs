@@ -931,19 +931,26 @@ pub fn menu_bar_island_hover_tick() {
 
 pub fn menu_bar_claude_changed() {
     with_app("avisos de Claude Code", |app| {
+        let mut sound = false;
         let notice = match &mut app.menubar {
             Some(bar) => {
                 let notice = bar.claude_changed(&app.gfx)?;
                 bar.tick(&app.gfx)?;
+                sound = notice.is_some();
                 notice
             }
-            None => {
-                app.show_claude_notice();
-                return Ok(());
-            }
+            None => app.show_claude_notice(),
         };
         if let Some(notice) = notice {
-            app.sound_claude_notice(&notice);
+            if sound {
+                app.sound_claude_notice(&notice);
+            }
+            if notice.source == crate::claude::Source::Antigravity
+                && notice.kind == crate::claude::Kind::Done
+                && let Some(monitor) = app.dock_usage.monitor.clone()
+            {
+                monitor.refresh_on_antigravity_stop();
+            }
         }
         Ok(())
     });

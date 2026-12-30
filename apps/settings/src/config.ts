@@ -408,6 +408,7 @@ export interface Config {
   menuBarIconSize?: number;
   menuBarIconSpacing?: number;
   menuBarClockFormat?: ClockFormat;
+  clock24h?: boolean;
   menuBarClockSize?: number;
   /** One of the user's own phrases beside the bar's status icons. */
   menuBarQuote?: boolean;

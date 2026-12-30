@@ -233,6 +233,8 @@ pub struct Config {
     /// Space between those items, in logical pixels.
     pub menu_bar_icon_spacing: u8,
     pub menu_bar_clock_format: ClockFormat,
+    /// Use 24-hour time formatting (HH:mm / HH:mm:ss) regardless of Windows regional format.
+    pub clock_24h: bool,
     /// Font size of the clock, in logical pixels.
     pub menu_bar_clock_size: u8,
     /// One of the user's own phrases beside the status icons (issue #320),
@@ -786,6 +788,7 @@ impl Default for Config {
             menu_bar_icon_size: 15,
             menu_bar_icon_spacing: 16,
             menu_bar_clock_format: ClockFormat::Full,
+            clock_24h: false,
             menu_bar_clock_size: 13,
             menu_bar_quote: false,
             quotes: Vec::new(),

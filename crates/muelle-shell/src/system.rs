@@ -880,27 +880,59 @@ pub struct ClockLines {
     pub date: String,
 }
 
-/// The time and the date as `picture` lays it out (see `GetDateFormatEx`).
+static CLOCK_24H: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_clock_24h(enabled: bool) {
+    CLOCK_24H.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[must_use]
-pub fn clock_lines(picture: windows::core::PCWSTR) -> ClockLines {
-    use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER};
-    let (date, full) = now_text(picture);
-    let mut bare = [0u16; 32];
+pub fn clock_24h() -> bool {
+    CLOCK_24H.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn format_local_time(seconds: bool, strip_marker: bool) -> String {
+    use windows::Win32::Globalization::{
+        GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER,
+    };
+    let use_24h = clock_24h();
+    let (flags, format) = if use_24h {
+        (
+            TIME_FORMAT_FLAGS(0),
+            Some(if seconds { w!("HH:mm:ss") } else { w!("HH:mm") }),
+        )
+    } else {
+        let mut flags = if seconds {
+            TIME_FORMAT_FLAGS(0)
+        } else {
+            TIME_NOSECONDS
+        };
+        if strip_marker {
+            flags |= TIME_NOTIMEMARKER;
+        }
+        (flags, None)
+    };
+    let mut time = [0u16; 32];
     // SAFETY: The buffer lives for the call, which returns the length written
     // including the terminator (0 on failure).
     let len = unsafe {
         GetTimeFormatEx(
             None,
-            TIME_NOSECONDS | TIME_NOTIMEMARKER,
+            flags,
             None,
-            None,
-            Some(&mut bare),
+            format.unwrap_or(windows::core::PCWSTR::null()),
+            Some(&mut time),
         )
     };
-    let time = String::from_utf16_lossy(&bare[..(len - 1).max(0) as usize])
-        .trim()
-        .to_owned();
-    let marker = if time.is_empty() {
+    String::from_utf16_lossy(&time[..(len - 1).max(0) as usize])
+}
+
+/// The time and the date as `picture` lays it out (see `GetDateFormatEx`).
+#[must_use]
+pub fn clock_lines(picture: windows::core::PCWSTR) -> ClockLines {
+    let (date, full) = now_text(picture);
+    let time = format_local_time(false, true).trim().to_owned();
+    let marker = if time.is_empty() || clock_24h() {
         String::new()
     } else {
         full.replacen(&time, "", 1).trim().to_owned()
@@ -928,20 +960,10 @@ pub fn long_date() -> String {
 }
 
 /// Current time in the user's regional format, e.g. "19:42" or "7:42 PM",
-/// or "19:42:05" with `seconds`.
+/// or "19:42:05" with `seconds` (or 24-hour `HH:mm` / `HH:mm:ss` when `clock_24h` is set).
 #[must_use]
 pub fn clock_time(seconds: bool) -> String {
-    use windows::Win32::Globalization::{GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS};
-    let flags = if seconds {
-        TIME_FORMAT_FLAGS(0)
-    } else {
-        TIME_NOSECONDS
-    };
-    let mut time = [0u16; 32];
-    // SAFETY: The buffer lives for the call, which returns the length written
-    // including the terminator (0 on failure).
-    let len = unsafe { GetTimeFormatEx(None, flags, None, None, Some(&mut time)) };
-    String::from_utf16_lossy(&time[..(len - 1).max(0) as usize])
+    format_local_time(seconds, false)
 }
 
 /// The user's Windows regional format locale name (e.g. "zh-CN", "en-US", "es-ES").
@@ -961,27 +983,22 @@ pub fn user_locale() -> Option<String> {
 
 /// The date as `picture` lays it out and the time without seconds, now.
 fn now_text(picture: windows::core::PCWSTR) -> (String, String) {
-    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    use windows::Win32::Globalization::GetDateFormatEx;
     let mut date = [0u16; 64];
-    let mut time = [0u16; 32];
-    // SAFETY: The buffers live for the calls, which return the length written
+    // SAFETY: The buffer lives for the call, which returns the length written
     // including the terminator (0 on failure).
-    let (date_len, time_len) = unsafe {
-        (
-            GetDateFormatEx(
-                None,
-                Default::default(),
-                None,
-                picture,
-                Some(&mut date),
-                None,
-            ),
-            GetTimeFormatEx(None, TIME_NOSECONDS, None, None, Some(&mut time)),
+    let date_len = unsafe {
+        GetDateFormatEx(
+            None,
+            Default::default(),
+            None,
+            picture,
+            Some(&mut date),
+            None,
         )
     };
-    let text =
-        |buffer: &[u16], len: i32| String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize]);
-    (text(&date, date_len), text(&time, time_len))
+    let date_text = String::from_utf16_lossy(&date[..(date_len - 1).max(0) as usize]);
+    (date_text, format_local_time(false, false))
 }
 
 #[cfg(test)]
@@ -1184,6 +1201,23 @@ mod shell_ready_tests {
         );
         assert_eq!(outcome, ShellWaitOutcome::ShuttingDown);
         assert_eq!(polls.get(), 2);
+    }
+
+    #[test]
+    fn clock_24h_formats_hours_without_meridiem() {
+        let prev = super::clock_24h();
+        super::set_clock_24h(true);
+        let short = super::clock_time(false);
+        assert_eq!(short.len(), 5, "unexpected short 24h time: {short:?}");
+        assert_eq!(short.as_bytes()[2], b':');
+        let with_seconds = super::clock_time(true);
+        assert_eq!(
+            with_seconds.len(),
+            8,
+            "unexpected 24h time with seconds: {with_seconds:?}"
+        );
+        assert_eq!(with_seconds.as_bytes()[5], b':');
+        super::set_clock_24h(prev);
     }
 
     #[test]

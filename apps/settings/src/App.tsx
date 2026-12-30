@@ -2449,6 +2449,23 @@ export function App() {
                         }
                       />
                     </Row>
+                    <Row
+                      label={
+                        t.quotes === "Фразы"
+                          ? "24-часовой формат"
+                          : "24-hour clock"
+                      }
+                    >
+                      <Toggle
+                        label={
+                          t.quotes === "Фразы"
+                            ? "24-часовой формат"
+                            : "24-hour clock"
+                        }
+                        checked={config.clock24h ?? false}
+                        onChange={(clock24h) => update({ clock24h })}
+                      />
+                    </Row>
                     <Row label={t.menuBarClockSize}>
                       <Slider
                         label={t.menuBarClockSize}

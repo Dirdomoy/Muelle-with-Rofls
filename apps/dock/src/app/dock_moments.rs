@@ -155,7 +155,7 @@ impl App {
 
     /// Shows, replaces or closes Claude Code's notice over the Dock. With a
     /// menu bar, that one shows it.
-    pub(super) fn show_claude_notice(&mut self) {
+    pub(super) fn show_claude_notice(&mut self) -> Option<crate::claude::Notice> {
         let next = (self.menubar.is_none() && self.config.claude_notices())
             .then(|| {
                 claude::next(if self.fullscreen {
@@ -173,8 +173,9 @@ impl App {
                 }
                 self.queue_weather_graphics_trim();
             }
-            return;
+            return None;
         };
+        let shown_notice = notice.clone();
         self.sound_claude_notice(&notice);
         let result = match &mut self.dock_moments.notice {
             Some(shown) => shown.update(&self.gfx, context, notice),
@@ -190,6 +191,7 @@ impl App {
             crate::recovery::graphics_error(&error);
             muelle_shell::log::line(&format!("aviso de Claude Code en el dock: {error:#}"));
         }
+        Some(shown_notice)
     }
 
     /// For the notice on screen, in the bar or over the Dock.

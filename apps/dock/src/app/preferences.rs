@@ -290,7 +290,8 @@ impl App {
             || config.language != self.config.language;
         let follow_changed = config.menu_bar_dim_inactive != self.config.menu_bar_dim_inactive;
         let date_changed = config.desktop_date != self.config.desktop_date
-            || config.desktop_date_place != self.config.desktop_date_place;
+            || config.desktop_date_place != self.config.desktop_date_place
+            || config.clock_24h != self.config.clock_24h;
         let moved = config.dock_position != self.config.dock_position
             || config.dock_position_by_display != self.config.dock_position_by_display
             || config.dock_monitor != self.config.dock_monitor
@@ -398,6 +399,7 @@ impl App {
     pub(super) fn apply_menu_bar_setting(&mut self) {
         // Never from tests: it writes the real settings of Claude Code / Antigravity.
         if !cfg!(test) {
+            muelle_shell::system::set_clock_24h(self.config.clock_24h);
             muelle_shell::file_manager::set_custom_executable(
                 self.config.custom_file_manager.as_deref(),
             );
@@ -424,6 +426,7 @@ impl App {
             icon_size: self.config.menu_bar_icon_size.clamp(12, 18),
             icon_spacing: self.config.menu_bar_icon_spacing.clamp(4, 32),
             clock_format: self.config.menu_bar_clock_format,
+            clock_24h: self.config.clock_24h,
             clock_size: self.config.menu_bar_clock_size.clamp(11, 16),
             claude_notices: self.config.menu_bar_island_ai_notices,
             island_merged: self.config.menu_bar_island_merged,

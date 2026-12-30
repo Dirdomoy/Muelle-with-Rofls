@@ -342,6 +342,7 @@ pub struct MenuBarWidgets {
     pub icon_size: u8,
     pub icon_spacing: u8,
     pub clock_format: ClockFormat,
+    pub clock_24h: bool,
     pub clock_size: u8,
     /// Claude Code notices under the island.
     pub claude_notices: bool,
@@ -379,6 +380,7 @@ impl Default for MenuBarWidgets {
             icon_size: 15,
             icon_spacing: 16,
             clock_format: ClockFormat::Full,
+            clock_24h: false,
             clock_size: 13,
             claude_notices: false,
             island_merged: false,

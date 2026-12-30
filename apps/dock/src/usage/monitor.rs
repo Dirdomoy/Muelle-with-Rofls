@@ -38,6 +38,10 @@ pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub(super) const ANTIGRAVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// Shorter retry cadence when Antigravity's last query failed (e.g. right after wake or restart).
 pub(super) const ANTIGRAVITY_RETRY_INTERVAL: Duration = Duration::from_secs(15);
+/// Faster refresh cadence while an Antigravity agent turn is actively running.
+pub(super) const ANTIGRAVITY_ACTIVE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+/// Debounce window for forced refreshes triggered by Antigravity `Stop` hooks.
+const ANTIGRAVITY_STOP_DEBOUNCE: Duration = Duration::from_secs(10);
 /// How long a scan of the running clients stands. The menu bar refreshes on
 /// most window events (several times per minimize), and a scan walks every
 /// process: 8-23 ms each, which held the Dock's genie (issue #120).
@@ -117,6 +121,16 @@ fn regular_providers(active: ActiveClients) -> ActiveProviders {
     providers
 }
 
+pub(super) fn antigravity_cadence(retry: bool, active_turn: bool) -> Duration {
+    if retry {
+        ANTIGRAVITY_RETRY_INTERVAL
+    } else if active_turn {
+        ANTIGRAVITY_ACTIVE_REFRESH_INTERVAL
+    } else {
+        ANTIGRAVITY_REFRESH_INTERVAL
+    }
+}
+
 pub(super) fn plan_refresh(
     active: ActiveClients,
     last_active: ActiveClients,
@@ -125,11 +139,24 @@ pub(super) fn plan_refresh(
     force: bool,
     antigravity_retry: bool,
 ) -> RefreshPlan {
-    let antigravity_interval = if antigravity_retry {
-        ANTIGRAVITY_RETRY_INTERVAL
-    } else {
-        ANTIGRAVITY_REFRESH_INTERVAL
-    };
+    plan_refresh_with_interval(
+        active,
+        last_active,
+        last_started_elapsed,
+        last_antigravity_elapsed,
+        force,
+        antigravity_cadence(antigravity_retry, false),
+    )
+}
+
+pub(super) fn plan_refresh_with_interval(
+    active: ActiveClients,
+    last_active: ActiveClients,
+    last_started_elapsed: Option<Duration>,
+    last_antigravity_elapsed: Option<Duration>,
+    force: bool,
+    antigravity_interval: Duration,
+) -> RefreshPlan {
     let antigravity_due = active.antigravity
         && (force
             || !last_active.antigravity
@@ -270,6 +297,18 @@ impl Monitor {
         stored.1 = None;
     }
 
+    /// Triggers a quota refresh when an Antigravity agent turn completes (`Stop` hook),
+    /// debounced so rapid multi-agent completions do not spam queries.
+    pub fn refresh_on_antigravity_stop(&self) {
+        let debounced = self
+            .last_antigravity_started
+            .get()
+            .is_some_and(|at| at.elapsed() < ANTIGRAVITY_STOP_DEBOUNCE);
+        if !debounced {
+            self.refresh(true);
+        }
+    }
+
     pub(super) fn record_active(&self, active: ActiveClients) {
         let last = self.last_active.replace(active);
         if !active.claude_desktop || !last.claude_desktop {
@@ -335,7 +374,9 @@ impl Monitor {
             let gemini = stored.get(Provider::Gemini);
             gemini.state != State::Ready || gemini.windows.is_empty()
         };
-        let plan = plan_refresh(
+        let agy_active_turn = !cfg!(test) && crate::antigravity_hooks::active_count() > 0;
+        let antigravity_interval = antigravity_cadence(antigravity_retry, agy_active_turn);
+        let plan = plan_refresh_with_interval(
             active,
             self.last_active.get(),
             self.last_started.get().map(|then| then.elapsed()),
@@ -343,7 +384,7 @@ impl Monitor {
                 .get()
                 .map(|then| then.elapsed()),
             force,
-            antigravity_retry,
+            antigravity_interval,
         );
         if !plan.providers.any() {
             if active != self.last_active.get() {
@@ -794,5 +835,36 @@ mod tests {
         gemini_cli.providers.0[Provider::Gemini as usize] = true;
         monitor.record_active(gemini_cli);
         assert!(monitor.snapshot().get(Provider::Gemini).windows.is_empty());
+    }
+
+    #[test]
+    fn antigravity_cadence_speeds_up_while_active_and_stays_quiet_when_idle() {
+        assert_eq!(antigravity_cadence(false, true), Duration::from_secs(60));
+        assert_eq!(
+            antigravity_cadence(false, false),
+            Duration::from_secs(15 * 60)
+        );
+        assert_eq!(antigravity_cadence(true, false), Duration::from_secs(15));
+
+        let agy = antigravity_and_codex();
+        let active_plan = plan_refresh_with_interval(
+            agy,
+            agy,
+            Some(Duration::from_secs(60)),
+            Some(Duration::from_secs(60)),
+            false,
+            antigravity_cadence(false, true),
+        );
+        assert!(active_plan.antigravity);
+
+        let idle_plan = plan_refresh_with_interval(
+            agy,
+            agy,
+            Some(Duration::from_secs(60)),
+            Some(Duration::from_secs(60)),
+            false,
+            antigravity_cadence(false, false),
+        );
+        assert!(!idle_plan.antigravity);
     }
 }
