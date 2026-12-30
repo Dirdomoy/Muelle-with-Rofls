@@ -13,6 +13,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accessories;
+mod antigravity_hooks;
 mod app;
 mod appearance;
 mod assets;
@@ -105,6 +106,18 @@ fn main() -> Result<()> {
         }
         [claude::FLAG] => {
             claude::hook_main();
+            Ok(())
+        }
+        [antigravity_hooks::REMOVE_FLAG] => {
+            antigravity_hooks::sync_settings(false);
+            Ok(())
+        }
+        [antigravity_hooks::FLAG] => {
+            antigravity_hooks::hook_main(None);
+            Ok(())
+        }
+        [antigravity_hooks::FLAG, stage] => {
+            antigravity_hooks::hook_main(Some(stage));
             Ok(())
         }
         [recovery::RECOVERED_FLAG] => run_dock(true),

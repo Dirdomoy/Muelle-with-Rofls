@@ -72,11 +72,20 @@ pub enum Outlet {
     Nowhere,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    #[default]
+    Claude,
+    Antigravity,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub key: String,
     pub session: String,
     pub kind: Kind,
+    #[serde(default)]
+    pub source: Source,
     pub project: String,
     /// Tells apart the tool calls of a session.
     fingerprint: u64,
@@ -87,6 +96,33 @@ pub struct Notice {
     /// Waiting to be seen: its time on screen has not started.
     #[serde(default)]
     held: bool,
+}
+
+impl Notice {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn external(
+        key: String,
+        session: String,
+        kind: Kind,
+        source: Source,
+        project: String,
+        window: isize,
+        created_ms: u64,
+        expires_ms: u64,
+    ) -> Self {
+        Self {
+            key,
+            session,
+            kind,
+            source,
+            project,
+            fingerprint: 0,
+            window,
+            created_ms,
+            expires_ms,
+            held: false,
+        }
+    }
 }
 
 fn directory() -> Option<PathBuf> {
@@ -251,6 +287,28 @@ pub fn hook_main() {
     handle(&event);
 }
 
+pub(crate) fn notices_enabled() -> bool {
+    enabled()
+}
+
+pub(crate) fn write_external_notice(notice: Notice) {
+    if let Some(dir) = directory() {
+        let _ = write(&dir, &notice);
+    }
+}
+
+pub(crate) fn clear_session_notices(session: &str) {
+    if let Some(dir) = directory() {
+        let _ = clear(&dir, session, |_| true);
+    }
+}
+
+pub(crate) fn notify_dock() {
+    if let Some(dock) = dock_window() {
+        notify(dock);
+    }
+}
+
 fn enabled() -> bool {
     matches!(
         muelle_config::load(&muelle_config::default_path()),
@@ -347,6 +405,7 @@ fn show(dir: &Path, event: &Value, key: String, session: String, kind: Kind) {
         key,
         session,
         kind,
+        source: Source::Claude,
         project: project(field(event, "cwd")),
         fingerprint: fingerprint(event),
         window: host_window(),
@@ -600,6 +659,7 @@ mod tests {
             key: key.into(),
             session: key.into(),
             kind,
+            source: Source::Claude,
             project: String::new(),
             fingerprint: 0,
             window: 0,

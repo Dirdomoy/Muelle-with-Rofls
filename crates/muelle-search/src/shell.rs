@@ -205,14 +205,19 @@ pub fn run(file: String, arguments: String) {
     });
 }
 
-/// Shows a file or folder selected in an Explorer window.
+/// Shows a file or folder selected in the configured file manager or Explorer.
 pub fn reveal(path: String) {
-    on_shell_thread(move || unsafe {
-        let mut item = std::ptr::null_mut();
-        let name = HSTRING::from(path.as_str());
-        if SHParseDisplayName(&name, None, &mut item, 0, None).is_ok() {
-            let _ = SHOpenFolderAndSelectItems(item, None, 0);
-            ILFree(Some(item));
+    on_shell_thread(move || {
+        if muelle_shell::launcher::reveal(&path).is_ok() {
+            return;
+        }
+        unsafe {
+            let mut item = std::ptr::null_mut();
+            let name = HSTRING::from(path.as_str());
+            if SHParseDisplayName(&name, None, &mut item, 0, None).is_ok() {
+                let _ = SHOpenFolderAndSelectItems(item, None, 0);
+                ILFree(Some(item));
+            }
         }
     });
 }

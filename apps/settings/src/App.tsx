@@ -1876,6 +1876,31 @@ export function App() {
                     onChange={(menuBarIslandAiNoticesSound) => update({ menuBarIslandAiNoticesSound })}
                   />
                 </SubRow>
+                <SubRow
+                  label={
+                    t.quotes === "Фразы"
+                      ? "Antigravity: только официальный agy CLI"
+                      : "Antigravity: official agy CLI only"
+                  }
+                  hint={
+                    t.quotes === "Фразы"
+                      ? "Отключает обращение к локальному демону; квоты читаются только через agy usage --json."
+                      : "Disables local daemon fallback; queries quotas only via agy usage --json."
+                  }
+                  open={config.dockUsage ?? false}
+                >
+                  <Toggle
+                    label={
+                      t.quotes === "Фразы"
+                        ? "Antigravity: только официальный agy CLI"
+                        : "Antigravity: official agy CLI only"
+                    }
+                    checked={config.antigravityOfficialCliOnly ?? false}
+                    onChange={(antigravityOfficialCliOnly) =>
+                      update({ antigravityOfficialCliOnly })
+                    }
+                  />
+                </SubRow>
                 <Row icon={<DockCardIcon widget="monitor" config={config} />} label={t.dockSystemMonitor} hint={t.dockSystemMonitorHint}>
                   <Toggle
                     label={t.dockSystemMonitor}

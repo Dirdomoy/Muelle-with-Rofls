@@ -109,11 +109,51 @@ pub fn taskbar_pins_if_readable() -> Option<Vec<String>> {
 
     let mut pins: Vec<String> = Vec::new();
     for (_, id) in found {
-        if !pins.contains(&id) {
-            pins.push(id);
+        let canonical = canonical_squirrel_pin(&id).unwrap_or(id);
+        if !pins.contains(&canonical) {
+            pins.push(canonical);
         }
     }
     Some(pins)
+}
+
+/// Maps a Squirrel launcher executable (e.g. `...\Discord\discord.exe`) to its
+/// canonical `shell:AppsFolder\com.squirrel.<Name>.<Name>` identity when registered.
+#[must_use]
+pub fn canonical_squirrel_pin(id: &str) -> Option<String> {
+    if id.starts_with(APPS_FOLDER) || !is_program(id) {
+        return None;
+    }
+    let path = Path::new(id);
+    let stem = path.file_stem()?.to_str()?;
+    let requested = format!("com.squirrel.{stem}.{stem}");
+    let (registered, target) = registered_app(&requested)?;
+    let normalized_id = normalize_id(id);
+    let normalized_target = normalize_id(&target);
+    let updater = path
+        .parent()
+        .map(|dir| normalize_id(&dir.join("Update.exe").to_string_lossy()));
+    (normalized_target == normalized_id || updater.as_deref() == Some(normalized_target.as_str()))
+        .then(|| format!("{APPS_FOLDER}{registered}"))
+}
+
+/// Normalizes Squirrel launcher pins and removes duplicates while preserving order.
+pub fn deduplicate_squirrel_pins(pins: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    let mut seen = Vec::with_capacity(pins.len());
+    for pin in pins.drain(..) {
+        let canonical = canonical_squirrel_pin(&pin).unwrap_or_else(|| pin.clone());
+        if canonical != pin {
+            changed = true;
+        }
+        if seen.contains(&canonical) {
+            changed = true;
+        } else {
+            seen.push(canonical);
+        }
+    }
+    *pins = seen;
+    changed
 }
 
 /// Tells a window, by posting it `message`, when apps are pinned to or

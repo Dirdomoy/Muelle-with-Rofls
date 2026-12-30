@@ -207,10 +207,14 @@ pub(crate) fn draw_notice_content(
     let text = strings::text();
     let inset = px(18.0);
 
-    // One row: Claude's mark, what happened, where, and the button.
+    // One row: AI's mark, what happened, where, and the button.
     let middle = px(21.0);
     let mut left = inset;
-    if let Some(logo) = usage::logo(Provider::Claude) {
+    let logo_provider = match notice.source {
+        claude::Source::Antigravity => Provider::Gemini,
+        claude::Source::Claude => Provider::Claude,
+    };
+    if let Some(logo) = usage::logo(logo_provider) {
         let side = px(16.0);
         let brush = gfx.icon_brush(logo, side as u32)?;
         add_visual(

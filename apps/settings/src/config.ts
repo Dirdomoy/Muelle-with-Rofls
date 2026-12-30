@@ -416,6 +416,8 @@ export interface Config {
   quotesFile?: string | null;
   quoteChange?: QuoteChange;
   quoteOffset?: number;
+  customFileManager?: string | null;
+  antigravityOfficialCliOnly?: boolean;
   /** The two AI spacings below apply; off, the bar keeps its own. */
   menuBarUsageManualSpacing?: boolean;
   /** Pixels between one AI and the next. */

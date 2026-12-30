@@ -5,7 +5,7 @@
     "targets": ["nsis"],
     "publisher": "Muelle",
     "copyright": "Copyright (c) 2026 Muelle contributors",
-    "homepage": "https://github.com/crafter-station/Muelle",
+    "homepage": "https://github.com/Dirdomoy/Muelle-with-Rofls",
     "shortDescription": "Dock estilo macOS para Windows",
     "category": "Utility",
     "externalBin": ["binaries/muelle"],

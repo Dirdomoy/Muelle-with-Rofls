@@ -5,10 +5,46 @@
 //! folder, the Recycle Bin or This PC then opens them, while `explorer.exe`
 //! started directly still opens File Explorer.
 
+use std::{
+    path::Path,
+    sync::{OnceLock, RwLock},
+};
+
 use windows::{
     Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW},
     core::{PCWSTR, w},
 };
+
+static CUSTOM_EXE: OnceLock<RwLock<Option<String>>> = OnceLock::new();
+
+/// Sets the in-process custom file manager executable path from config.
+pub fn set_custom_executable(path: Option<&str>) {
+    let normalized = path
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let cell = CUSTOM_EXE.get_or_init(|| RwLock::new(None));
+    if let Ok(mut guard) = cell.write() {
+        *guard = normalized;
+    }
+}
+
+/// Returns the configured custom file manager executable if it exists on disk.
+/// Falls back to reading `config.json` directly for short-lived worker processes.
+#[must_use]
+pub fn custom_executable() -> Option<String> {
+    let cached = CUSTOM_EXE
+        .get()
+        .and_then(|cell| cell.read().ok())
+        .and_then(|guard| guard.clone());
+    let path = cached.or_else(|| {
+        muelle_config::load(&muelle_config::default_path())
+            .ok()
+            .flatten()
+            .and_then(|cfg| cfg.custom_file_manager)
+    })?;
+    Path::new(&path).is_file().then_some(path)
+}
 
 /// This PC, which the File Explorer pin opens in a replacement file manager.
 pub const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";

@@ -919,6 +919,28 @@ fn quotes_file_sanitizes_and_enables_dock_quote() -> Result<(), serde_json::Erro
 }
 
 #[test]
+fn custom_file_manager_and_antigravity_cli_only_round_trip() -> Result<(), serde_json::Error> {
+    let blank = Config {
+        custom_file_manager: Some("  ".into()),
+        ..Config::default()
+    }
+    .sanitized();
+    assert_eq!(blank.custom_file_manager, None);
+    assert!(!blank.antigravity_official_cli_only);
+
+    let cfg: Config = serde_json::from_str(
+        r#"{"customFileManager":"C:\\FPilot\\FPilot.exe","antigravityOfficialCliOnly":true}"#,
+    )?;
+    let cfg = cfg.sanitized();
+    assert_eq!(
+        cfg.custom_file_manager.as_deref(),
+        Some(r"C:\FPilot\FPilot.exe")
+    );
+    assert!(cfg.antigravity_official_cli_only);
+    Ok(())
+}
+
+#[test]
 fn the_dock_quote_is_opt_in_and_takes_no_room_without_phrases() {
     use DockWidget::{Clock, Quote, Weather};
     let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();

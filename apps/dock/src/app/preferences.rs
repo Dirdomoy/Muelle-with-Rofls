@@ -109,6 +109,7 @@ pub(super) fn apply_explorer_pin(roster: &mut Roster, pinned: bool) {
 pub(super) fn roster_from(config: &Config) -> Roster {
     let explorer = explorer_id();
     let mut pinned = config.pinned.clone();
+    muelle_shell::pins::deduplicate_squirrel_pins(&mut pinned);
     pinned.retain(|id| *id != explorer);
     let groups = config
         .groups
@@ -386,9 +387,13 @@ impl App {
     /// shows it again when it no longer does.
     /// Creates or removes the menu bar to match the settings.
     pub(super) fn apply_menu_bar_setting(&mut self) {
-        // Never from tests: it writes the real settings of Claude Code.
+        // Never from tests: it writes the real settings of Claude Code / Antigravity.
         if !cfg!(test) {
+            muelle_shell::file_manager::set_custom_executable(
+                self.config.custom_file_manager.as_deref(),
+            );
             crate::claude::sync_settings(self.config.claude_notices());
+            crate::antigravity_hooks::sync_settings(self.config.claude_notices());
         }
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,

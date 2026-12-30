@@ -73,6 +73,12 @@ pub struct Config {
     pub icon_tile_style: IconTileStyle,
     /// File Explorer's picture on the Dock.
     pub explorer_icon: ExplorerIcon,
+    /// Optional path to a custom file manager executable (e.g. FilePilot) used
+    /// for Explorer pins, folder opens, and "Reveal in Explorer".
+    pub custom_file_manager: Option<String>,
+    /// When true, Antigravity quota is queried only via the official `agy` CLI
+    /// without probing local daemon endpoints.
+    pub antigravity_official_cli_only: bool,
     /// The Start button's picture on the Dock.
     pub start_icon: StartIcon,
     /// The color of tinted tiles as `#rrggbb`; empty takes Windows' accent.
@@ -602,6 +608,10 @@ impl Config {
             .quotes_file
             .map(|file| file.trim().to_owned())
             .filter(|file| !file.is_empty());
+        self.custom_file_manager = self
+            .custom_file_manager
+            .map(|path| path.trim().to_owned())
+            .filter(|path| !path.is_empty());
         self.menu_bar_music_folder = self
             .menu_bar_music_folder
             .map(|folder| folder.trim().to_owned())
@@ -713,6 +723,8 @@ impl Default for Config {
             icon_tiles: false,
             icon_tile_style: IconTileStyle::Light,
             explorer_icon: ExplorerIcon::Native,
+            custom_file_manager: None,
+            antigravity_official_cli_only: false,
             start_icon: StartIcon::Logo,
             icon_tint: String::new(),
             icon_tile_colors: std::collections::BTreeMap::new(),

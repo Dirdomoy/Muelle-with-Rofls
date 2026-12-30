@@ -698,3 +698,11 @@ fn zai_key_extraction_and_file_parsing() -> anyhow::Result<()> {
     fs::remove_dir_all(&root)?;
     result
 }
+
+#[test]
+fn official_cli_only_skips_daemon_fallback_when_agy_is_missing() {
+    assert!(
+        super::gemini::fetch_antigravity_with(None, Some(Path::new(r"C:\__missing__")), true)
+            .is_none()
+    );
+}

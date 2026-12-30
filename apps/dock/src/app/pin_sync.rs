@@ -89,6 +89,7 @@ fn forget(roster: &mut Roster, missing: &[String]) -> bool {
 /// no way to do the reverse (pin to the taskbar). Returns whether anything
 /// changed.
 fn follow_taskbar(config: &mut Config, roster: &mut Roster, current: Vec<String>) -> bool {
+    let mut changed = false;
     let Some(previous) = config.taskbar_pins.replace(current.clone()) else {
         // First look since this feature: keep the dock as the user left it,
         // but add the Store apps pinned in Windows. Versions before 0.1.7
@@ -107,12 +108,14 @@ fn follow_taskbar(config: &mut Config, roster: &mut Roster, current: Vec<String>
     }
     for id in current.iter().filter(|id| !previous.contains(id)) {
         roster.pin(id);
+        changed = true;
     }
     for id in previous.iter().filter(|id| !current.contains(id)) {
         roster.unpin(id);
+        changed = true;
     }
     apply_explorer_pin(roster, config.pin_explorer);
-    true
+    changed
 }
 
 impl App {

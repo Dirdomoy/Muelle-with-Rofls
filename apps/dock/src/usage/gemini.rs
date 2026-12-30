@@ -143,12 +143,29 @@ pub(super) fn agy_executable(
 }
 
 pub(super) fn fetch_antigravity() -> Option<ProviderUsage> {
-    let path_var = env::var_os("PATH");
-    let local_app_data = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    if let Some(executable) = agy_executable(path_var.as_deref(), local_app_data.as_deref()) {
+    let official_only = muelle_config::load(&muelle_config::default_path())
+        .ok()
+        .flatten()
+        .is_some_and(|cfg| cfg.antigravity_official_cli_only);
+    fetch_antigravity_with(
+        env::var_os("PATH").as_deref(),
+        env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
+        official_only,
+    )
+}
+
+pub(super) fn fetch_antigravity_with(
+    path_var: Option<&OsStr>,
+    local_app_data: Option<&Path>,
+    official_only: bool,
+) -> Option<ProviderUsage> {
+    if let Some(executable) = agy_executable(path_var, local_app_data) {
         // When the official CLI is installed, rely on it exclusively rather
         // than probing local daemon endpoints.
         return fetch_antigravity_cli(&executable);
+    }
+    if official_only {
+        return None;
     }
     // Desktop-only installations without the standalone `agy` CLI fall back to
     // the local desktop service.

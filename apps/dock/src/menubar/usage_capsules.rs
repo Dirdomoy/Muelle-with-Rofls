@@ -74,7 +74,7 @@ pub(super) fn draw_ring_usage(
         let percent = usage.main_window().map(|window| window.used_percent);
         let ring = gfx.usage_ring(percent, geometry.scale, *accent)?;
         let label = gfx.text_brush_sized(
-            &usage.compact_text(),
+            &super::island::capsule_text(*provider, usage),
             geometry.scale,
             11.5,
             true,

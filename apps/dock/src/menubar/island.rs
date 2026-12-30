@@ -280,6 +280,17 @@ pub(super) fn bubble_panel_span(anchor: Span, screen_width: f32, desired: f32) -
 
 pub(crate) type IslandProvider<'a> = (Provider, &'a ProviderUsage, Color);
 
+pub(super) fn capsule_text(provider: Provider, usage: &crate::usage::ProviderUsage) -> String {
+    let base = usage.compact_text();
+    if provider == Provider::Gemini && usage.antigravity {
+        let active = crate::antigravity_hooks::active_count();
+        if active > 0 {
+            return format!("{base} · {active}");
+        }
+    }
+    base
+}
+
 pub(crate) fn provider_accent(provider: Provider) -> Color {
     match provider {
         Provider::Claude => rgba(217, 119, 87, 255),
@@ -603,7 +614,7 @@ pub(super) fn draw_compact_usage(
                 icon_size as f32,
             )?;
         }
-        let percent = usage.compact_text();
+        let percent = capsule_text(*provider, usage);
         if half > px(106.0) {
             let font = if usage.main_window().is_some() {
                 14.0
@@ -683,7 +694,7 @@ pub(super) fn draw_bubble_usage(
     for (index, (provider, usage, _accent)) in providers.iter().enumerate() {
         let slot_left = inset + index as f32 * slot;
         anchors.push((*provider, slot_left + slot / 2.0));
-        let percent = usage.compact_text();
+        let percent = capsule_text(*provider, usage);
         let label = if slot >= px(44.0) {
             let label = gfx.text_brush_sized(&percent, scale, 11.5, true, ink)?;
             (label.width + icon_size as f32 + gap <= slot).then_some(label)

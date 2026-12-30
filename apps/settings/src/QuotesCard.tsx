@@ -155,11 +155,11 @@ function QuoteOptions({
               className="push"
               onClick={() => update({ quotesFile: null, quoteOffset: 0 })}
             >
-              {t.menuBarMusicFolderReset}
+              {ru ? "Сбросить" : "Reset"}
             </button>
           ) : null}
           <button type="button" className="push" onClick={chooseFile}>
-            {t.menuBarMusicFolderChoose}
+            {ru ? "Выбрать файл…" : "Choose file…"}
           </button>
         </div>
       </SubRow>
