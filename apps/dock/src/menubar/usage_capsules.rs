@@ -183,7 +183,12 @@ pub(super) fn usage_groups(
         }
         if numbers {
             let label = gfx.text_brush_sized(
-                &usage.bar_text(look.widgets.usage_weekly),
+                &super::island::capsule_bar_text(
+                    *provider,
+                    usage,
+                    look.widgets.usage_weekly,
+                    look.antigravity_active,
+                ),
                 scale,
                 11.5,
                 true,
@@ -517,5 +522,29 @@ mod tests {
 
         let plenty = resize_usage(triggers, 180.0, 600.0);
         assert_eq!(plenty[1].1.map(Span::width), Some(180.0));
+    }
+
+    #[test]
+    fn capsule_bar_text_appends_active_antigravity_count_only_when_nonzero() {
+        let usage = crate::usage::ProviderUsage {
+            state: crate::usage::State::Ready,
+            windows: vec![crate::usage::Window {
+                label: None,
+                minutes: 300,
+                used_percent: 22,
+                resets_at: Some(chrono::Utc::now() + chrono::Duration::minutes(60)),
+            }],
+            fetched_at: None,
+            antigravity: true,
+            local_account: None,
+        };
+        assert_eq!(
+            super::super::island::capsule_bar_text(Provider::Gemini, &usage, false, 2),
+            "22% · 2"
+        );
+        assert_eq!(
+            super::super::island::capsule_bar_text(Provider::Gemini, &usage, false, 0),
+            "22%"
+        );
     }
 }

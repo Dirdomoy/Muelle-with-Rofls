@@ -280,15 +280,27 @@ pub(super) fn bubble_panel_span(anchor: Span, screen_width: f32, desired: f32) -
 
 pub(crate) type IslandProvider<'a> = (Provider, &'a ProviderUsage, Color);
 
-pub(super) fn capsule_text(provider: Provider, usage: &crate::usage::ProviderUsage) -> String {
-    let base = usage.compact_text();
-    if provider == Provider::Gemini && usage.antigravity {
-        let active = crate::antigravity_hooks::active_count();
-        if active > 0 {
-            return format!("{base} · {active}");
-        }
+pub(super) fn capsule_bar_text(
+    provider: Provider,
+    usage: &crate::usage::ProviderUsage,
+    weekly: bool,
+    antigravity_active: usize,
+) -> String {
+    let base = usage.bar_text(weekly);
+    if provider == Provider::Gemini && usage.antigravity && antigravity_active > 0 {
+        format!("{base} · {antigravity_active}")
+    } else {
+        base
     }
-    base
+}
+
+pub(super) fn capsule_text(provider: Provider, usage: &crate::usage::ProviderUsage) -> String {
+    let active = if cfg!(test) {
+        0
+    } else {
+        crate::antigravity_hooks::active_count()
+    };
+    capsule_bar_text(provider, usage, false, active)
 }
 
 pub(crate) fn provider_accent(provider: Provider) -> Color {
