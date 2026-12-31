@@ -118,6 +118,16 @@ fn marquee_keyframes_at_phase(travel: f32, timing: MarqueeTiming, phase: f32) ->
     frames.push((1.0, start_x));
     frames
 }
+
+fn quote_gap_room((from, to): &(f32, f32), right: f32, clear: f32) -> f32 {
+    let edge = if *to == right { *to } else { *to - clear };
+    edge - *from - clear
+}
+
+fn pick_quote_gap(gaps: &[(f32, f32)], right: f32, clear: f32, min_room: f32) -> Option<usize> {
+    gaps.iter()
+        .rposition(|gap| quote_gap_room(gap, right, clear) >= min_room)
+}
 /// How far the app's name rises above the middle of the bar, in DIPs: the
 /// letters sit about this low in their line box at the bar's 13 DIP size.
 const NAME_LIFT: f32 = 1.2;
@@ -649,18 +659,10 @@ impl MenuBar {
             };
             // `right` already keeps the icons' gap; the other ends need one.
             let edge = |to: f32| if to == right { to } else { to - clear };
-            let room = |&(from, to): &(f32, f32)| edge(to) - from - clear;
             let whole = text(QUOTE_MAX_SURFACE_WIDTH)?;
-            let place_at = gaps
-                .iter()
-                .rposition(|gap| room(gap) >= whole.width)
-                .or_else(|| {
-                    (0..gaps.len())
-                        .max_by(|&a, &b| room(&gaps[a]).total_cmp(&room(&gaps[b])))
-                        .filter(|&widest| room(&gaps[widest]) >= px(QUOTE_LEAST))
-                });
+            let place_at = pick_quote_gap(&gaps, right, clear, px(QUOTE_LEAST));
             if let Some(index) = place_at {
-                let space = room(&gaps[index]);
+                let space = quote_gap_room(&gaps[index], right, clear);
                 let end = edge(gaps[index].1);
                 if whole.width <= space {
                     self.quote_marquee_epoch = None;
@@ -1769,5 +1771,15 @@ mod tests {
                 assert!(x <= 1e-4 && x >= -travel - 1e-4, "out of bounds: {x}");
             }
         }
+    }
+
+    #[test]
+    fn pick_quote_gap_keeps_quote_on_right_even_when_left_gap_is_wider() {
+        let gaps = [(200.0, 900.0), (1300.0, 1880.0)];
+        assert_eq!(pick_quote_gap(&gaps, 1880.0, 16.0, 90.0), Some(1));
+
+        // When the right gap is too narrow (e.g. island on the right), fall back left.
+        let right_crowded = [(200.0, 900.0), (1820.0, 1880.0)];
+        assert_eq!(pick_quote_gap(&right_crowded, 1880.0, 16.0, 90.0), Some(0));
     }
 }
